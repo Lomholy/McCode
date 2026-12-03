@@ -45,16 +45,22 @@
 * crystal, which must then be a LAZ file. With crystal = "Al.laz", q_logger of
 * lmax_user=0 agrees within the statistical error with that of use_powder=1.
 *
+* use_strained_sample=1 replaces the sphere by one of the same size with an untextured
+* Texture_process (lmax_user = 0) reading crystal, strained along z by
+* strain_zz = 2e-3 (1 + x / 5 mm), from 0 at the left edge of the sphere to 4e-3 at its right edge.
+*
 *
 * %Test: Detector: det_I=4.48783e-08
 * %Test: use_powder=1 Detector: det_I=4.49723e-08
 * %Test: half_cone=1 lmax_user=-1 Detector: det_I=4.58518e-08
+* %Test: use_strained_sample=1 Detector: det_I=3.20158e-09
 *
 * %Parameters
 * odf_file:   [string] Fourier coefficients of the texture, fcoef_fn of Texture_process
 * half_cone:  [1]    1: use Al_half_cone_111_ODF.bin, the right half of the (111) cone, instead, see above
 * crystal:    [string] Crystal structure file of Texture_process, an NCrystal material or a LAZ file
 * use_powder: [1]    1: Powder_process reading crystal instead of Texture_process
+* use_strained_sample: [1] 1: untextured, strained Texture_process instead, see above
 * lmax_user:  [1]    Cut-off of the Fourier series, see Texture_process
 * mosaic:     [arcmin] Isotropic mosaic of Single_crystal_process (FWHM), with use_single_cryst=1
 * lambda_min: [AA]   Reflections that only scatter below this wavelength are not used
@@ -69,7 +75,7 @@
 DEFINE INSTRUMENT Test_texture_Al_sphere(string odf_file="Al_mtexdata_alu_ODF.txt",
                                       int half_cone=0, int use_single_cryst=0,
                                       orientation_sigma=12, mosaic=60,
-                                      string crystal="Al.lau", int use_powder=0, 
+                                      string crystal="Al.lau", int use_powder=0, int use_strained_sample=0,
                                       int lmax_user=12, lambda_min=1, 
                                       int sharp_texture=0,
                                       source_lmin=1.0, source_lmax=1.05)
@@ -108,7 +114,7 @@ INITIALIZE
   }
 
   use_texture = 1;
-  if (use_single_cryst || use_powder){
+  if (use_single_cryst || use_powder || use_strained_sample){
     use_texture = 0;
   }
   printf("Tex %d, sin %d, pow %d\n", use_texture, use_single_cryst, use_powder);
@@ -153,6 +159,16 @@ COMPONENT texture_mat = Union_make_material(
     my_absorption = 0, process_string = "texture"
 ) AT (0, 0, 0) RELATIVE arm_sample
 
+COMPONENT strained = Texture_process(
+    crystal_fn = crystal, barns = 0,
+    fcoef_fn = odf_file, lmax_user = 0, lambda_min = lambda_min,
+    strain_zz = "2e-3*(1 + x/0.005)"
+) AT (0, 0, 0) RELATIVE arm_sample
+
+COMPONENT strained_mat = Union_make_material(
+    my_absorption = 0, process_string = "strained"
+) AT (0, 0, 0) RELATIVE arm_sample
+
 COMPONENT powder = Powder_process(
     reflections = crystal, barns = 0, packing_factor = 1
 ) AT (0, 0, 0) RELATIVE arm_sample
@@ -183,6 +199,11 @@ COMPONENT sample_powder = Union_sphere(
 
 COMPONENT sample_single = Union_sphere(
     radius = sample_r, priority = 3, material_string = "single_cryst_mat", p_interact = 0.5, number_of_activations = use_single_cryst
+) AT (0, 0, 0) RELATIVE arm_sample
+
+
+COMPONENT sample_strained = Union_sphere(
+    radius = sample_r, priority = 4, material_string = "strained_mat", p_interact = 0.5, number_of_activations = use_strained_sample
 ) AT (0, 0, 0) RELATIVE arm_sample
 
 
