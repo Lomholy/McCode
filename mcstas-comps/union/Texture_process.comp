@@ -238,18 +238,11 @@ SHARE
     int n_cached;
     struct ki_cache_entry* ki_cache;
 
-    // strain tensor components xx, yy, zz, xy, xz, yz: expression of strain_vars, or value if it uses none
-    te_expr* strain_expr[6];
-    double strain_value[6];
-    double strain_vars[4];   // x, y, z, t of the point where the strain is evaluated
-    int strain_uses[4];      // 1 if an expression uses that variable
-    double strain[3][3];     // strain tensor at the last point, in the frame of the component
+    // strain tensor components xx, yy, zz, xy, xz, yz in the frame of the component
+    te_expr* strain_expr[6]; // expressions of strain_point, NULL for 0
+    double strain_point[4];  // x, y, z, t where the strain is evaluated
+    double strain[6];        // strain at strain_point
   };
-
-  static const char* const texture_strain_var_names[4] = { "x", "y", "z", "t" };
-  static const char* const texture_strain_names[6] = { "strain_xx", "strain_yy", "strain_zz", "strain_xy", "strain_xz", "strain_yz" };
-  static const int texture_strain_row[6] = { 0, 1, 2, 0, 0, 1 };
-  static const int texture_strain_column[6] = { 0, 1, 2, 1, 2, 2 };
 
   /////////////////////////////////////////
   // auxiliary functions
@@ -1542,55 +1535,15 @@ SHARE
   }
 
 
-  // Compiles strain component i_component from expr_str; an expression that uses no variable is evaluated once here
-  void
-  textureStrainInit (struct hkl_info_struct_texture* texture, int i_component, const char* expr_str, const char* comp_name) {
-    int i_var, err, used;
-    double* addresses[4];
-
-    texture->strain_expr[i_component] = NULL;
-    texture->strain_value[i_component] = 0;
-    if (!expr_str || !strcmp (expr_str, "")) {
-      return;
-    }
-    for (i_var = 0; i_var < 4; i_var++) {
-      addresses[i_var] = texture->strain_vars + i_var;
-    }
-    texture->strain_expr[i_component] = te_compile_vars (expr_str, texture_strain_var_names, addresses, 4, -1, &err);
-    if (!texture->strain_expr[i_component]) {
-      fprintf (stderr, "Texture_process: %s: failed to parse %s \"%s\" (tinyexpr error near character %d)\n", comp_name, texture_strain_names[i_component],
-               expr_str, err);
-      exit (-1);
-    }
-    used = 0;
-    for (i_var = 0; i_var < 4; i_var++) {
-      if (te_depends_on (expr_str, texture_strain_var_names, addresses, 4, i_var)) {
-        texture->strain_uses[i_var] = used = 1;
-      }
-    }
-    if (!used) {
-      texture->strain_value[i_component] = te_eval (texture->strain_expr[i_component]);
-      te_free (texture->strain_expr[i_component]);
-      texture->strain_expr[i_component] = NULL;
-    }
-  }
-
   // Fills texture->strain at the position and time of _particle, in the frame of the component
   void
   textureStrainAt (struct hkl_info_struct_texture* texture, _class_particle* _particle) {
-    int i_var, i_component;
-    double value;
-    double point[4] = { _particle->x, _particle->y, _particle->z, _particle->t };
-
-    for (i_var = 0; i_var < 4; i_var++) {
-      if (texture->strain_uses[i_var]) {
-        texture->strain_vars[i_var] = point[i_var];
-      }
-    }
-    for (i_component = 0; i_component < 6; i_component++) {
-      value = texture->strain_expr[i_component] ? te_eval (texture->strain_expr[i_component]) : texture->strain_value[i_component];
-      texture->strain[texture_strain_row[i_component]][texture_strain_column[i_component]] = value;
-      texture->strain[texture_strain_column[i_component]][texture_strain_row[i_component]] = value;
+    texture->strain_point[0] = _particle->x;
+    texture->strain_point[1] = _particle->y;
+    texture->strain_point[2] = _particle->z;
+    texture->strain_point[3] = _particle->t;
+    for (int i_component = 0; i_component < 6; i_component++) {
+      texture->strain[i_component] = texture->strain_expr[i_component] ? te_eval (texture->strain_expr[i_component]) : 0;
     }
   }
 
@@ -1904,21 +1857,31 @@ INITIALIZE
   This_process.scattering_function = &Texture_physics_scattering;
 
   // strain: Union_master samples strain_sampling_points segments of each path when it depends on x, y, z or t
+  const char* strain_names[6] = { "strain_xx", "strain_yy", "strain_zz", "strain_xy", "strain_xz", "strain_yz" };
   const char* strain_exprs[6] = { strain_xx, strain_yy, strain_zz, strain_xy, strain_xz, strain_yz };
-  for (int i_var = 0; i_var < 4; i_var++) {
-    texture.strain_uses[i_var] = 0;
-  }
+  const char* point_names[4] = { "x", "y", "z", "t" };
+  double* point_addresses[4] = { texture.strain_point, texture.strain_point + 1, texture.strain_point + 2, texture.strain_point + 3 };
   for (int i_component = 0; i_component < 6; i_component++) {
-    textureStrainInit (&texture, i_component, strain_exprs[i_component], NAME_CURRENT_COMP);
-  }
-  for (int i_var = 0; i_var < 4; i_var++) {
-    if (texture.strain_uses[i_var]) {
-      if (strain_sampling_points < 1) {
-        fprintf (stderr, "Texture_process: %s: strain_sampling_points must be at least 1, not %d\n", NAME_CURRENT_COMP, strain_sampling_points);
-        exit (-1);
-      }
-      This_process.sampling_points = strain_sampling_points;
+    texture.strain_expr[i_component] = NULL;
+    if (!strain_exprs[i_component] || !strcmp (strain_exprs[i_component], "")) {
+      continue;
     }
+    int err;
+    texture.strain_expr[i_component] = te_compile_vars (strain_exprs[i_component], point_names, point_addresses, 4, -1, &err);
+    if (!texture.strain_expr[i_component]) {
+      fprintf (stderr, "Texture_process: %s: failed to parse %s \"%s\" (tinyexpr error near character %d)\n", NAME_CURRENT_COMP, strain_names[i_component],
+               strain_exprs[i_component], err);
+      exit (-1);
+    }
+    for (int i_var = 0; i_var < 4; i_var++) {
+      if (te_depends_on (strain_exprs[i_component], point_names, point_addresses, 4, i_var)) {
+        This_process.sampling_points = strain_sampling_points;
+      }
+    }
+  }
+  if (This_process.sampling_points != -1 && strain_sampling_points < 1) {
+    fprintf (stderr, "Texture_process: %s: strain_sampling_points must be at least 1, not %d\n", NAME_CURRENT_COMP, strain_sampling_points);
+    exit (-1);
   }
 
   // This will be the same for all process's, and can thus be moved to an include.
@@ -1999,9 +1962,7 @@ FINALLY
   free (texture.sin_m_phi);
 
   for (int i_component = 0; i_component < 6; i_component++) {
-    if (texture.strain_expr[i_component]) {
-      te_free (texture.strain_expr[i_component]);
-    }
+    te_free (texture.strain_expr[i_component]);
   }
 
   union_release (NAME_CURRENT_COMP);
