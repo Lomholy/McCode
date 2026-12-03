@@ -33,7 +33,7 @@ INITIALIZE
   if (!e || te_eval(e) != -1 || te_interp("2^3^2", &err) != 512 || te_interp("hvs(2, 1, 3, 4)", &err) != 3
       || !isnan(te_interp("1+1+1+1+1", &err))) {
     fprintf(stderr, "Test_lib_tinyexpr: tinyexpr check failed\n");
-    exit(1);
+    exit(-1);
   }
   te_free(e);
 %}
