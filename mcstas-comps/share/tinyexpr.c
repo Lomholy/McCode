@@ -65,7 +65,7 @@ enum {
     TE_OP_ABS, TE_OP_ACOS, TE_OP_ASIN, TE_OP_ATAN, TE_OP_ATAN2, TE_OP_CEIL, TE_OP_COS, TE_OP_COSH,
     TE_OP_E, TE_OP_EXP, TE_OP_FAC, TE_OP_FLOOR, TE_OP_GAUSS, TE_OP_HVS, TE_OP_LN, TE_OP_LOG,
     TE_OP_LOG10, TE_OP_NCR, TE_OP_NPR, TE_OP_PI, TE_OP_SIN, TE_OP_SINH, TE_OP_SQRT, TE_OP_TAN,
-    TE_OP_TANH
+    TE_OP_TANH, TE_OP_POWI
 };
 
 enum {
@@ -534,6 +534,19 @@ double te_eval(const te_expr *n) {
             case TE_OP_MUL: v[i] = v[a[0]] * v[a[1]]; break;
             case TE_OP_DIV: v[i] = v[a[0]] / v[a[1]]; break;
             case TE_OP_POW: v[i] = pow(v[a[0]], v[a[1]]); break;
+            case TE_OP_POWI: {
+                // base^value for an integer value >= 2, by repeated squaring
+                double b = v[a[0]], r = 1;
+                int e = (int)nd->value;
+                for (;;) {
+                    if (e & 1) r *= b;
+                    e >>= 1;
+                    if (!e) break;
+                    b *= b;
+                }
+                v[i] = r;
+                break;
+            }
             case TE_OP_FMOD: v[i] = fmod(v[a[0]], v[a[1]]); break;
             case TE_OP_COMMA: v[i] = v[a[1]]; break;
             case TE_OP_ABS: v[i] = fabs(v[a[0]]); break;
@@ -583,7 +596,8 @@ static int compact(const te_expr *src, int i, te_expr *dst) {
 
 
 /* Folds every operation of the compacted expression e whose arguments are all
- * constants into a constant, by evaluating e up to and including that node. */
+ * constants into a constant, by evaluating e up to and including that node, and
+ * turns powers with a constant integer exponent from 2 to 16 into multiplications. */
 static void optimize(te_expr *e) {
     int i, k, known, n = e->n;
     for (i = 0; i < n; i++) {
@@ -598,6 +612,13 @@ static void optimize(te_expr *e) {
             e->n = n;
             nd->op = TE_OP_CONST;
             nd->nargs = 0;
+        } else if (nd->op == TE_OP_POW && e->nodes[nd->args[1]].op == TE_OP_CONST) {
+            double p = e->nodes[nd->args[1]].value;
+            if (p >= 2 && p <= 16 && p == floor(p)) {
+                nd->op = TE_OP_POWI;
+                nd->nargs = 1;
+                nd->value = p;
+            }
         }
     }
 }
