@@ -33,25 +33,33 @@ extern "C" {
 
 
 
+/* Maximum number of operations (nodes) in one expression. Override with e.g.
+ * DEPENDENCY "-DTE_MAX_OPS=512". */
+#ifndef TE_MAX_OPS
+#define TE_MAX_OPS 128
+#endif
+
+/* One operation: op code, child node indices and a constant or bound variable. */
+typedef struct te_node {
+    int op;
+    int nargs;
+    int args[4];
+    double value;
+    const double *bound;
+} te_node;
+
+/* Nodes are stored children before parents; the last node is the root. */
 typedef struct te_expr {
-    int type;
-    union {double value; const double *bound; const void *function;};
-    void *parameters[1];
+    int n;
+    te_node nodes[TE_MAX_OPS];
 } te_expr;
 
 
 enum {
-    TE_VARIABLE = 0,
-
-    TE_FUNCTION0 = 8, TE_FUNCTION1, TE_FUNCTION2, TE_FUNCTION3,
-    TE_FUNCTION4, TE_FUNCTION5, TE_FUNCTION6, TE_FUNCTION7,
-
-    TE_CLOSURE0 = 16, TE_CLOSURE1, TE_CLOSURE2, TE_CLOSURE3,
-    TE_CLOSURE4, TE_CLOSURE5, TE_CLOSURE6, TE_CLOSURE7,
-
-    TE_FLAG_PURE = 32
+    TE_VARIABLE = 0
 };
 
+/* Only TE_VARIABLE entries are supported; address points to a double. */
 typedef struct te_variable {
     const char *name;
     const void *address;
