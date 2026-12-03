@@ -20,6 +20,7 @@
 *
 * %Test: lmax=0 -n1e5 Detector: monitor_I=8.08899e-05
 * %Test: lmax=0 crystal_fn=Al_sg225.ncmat lambda_min=2 -n1e5 Detector: monitor_I=9.14077e-05
+* %Test: lmax=0 strain_zz="1e-3*z/0.005" -n1e5 Detector: monitor_I=8.09031e-05
 *
 * %P
 * lmax: [AA] Maximum wavelength treated by texture process
@@ -27,6 +28,7 @@
 * fcoef_fn: [string] Fourier component file name
 * barns: [ ] Flag to indicate if |F 2| from "crystal_fn" is in barns or fm2 (barns = 1 for laz, barns = 0 for lau type files).
 * lambda_min: [AA] Reflections that only scatter below this wavelength are not used
+* strain_zz: [string] Tiny expression of x, y, z and t for the zz component of the strain tensor of the sample
 *
 * %L
 *
@@ -35,7 +37,7 @@
 
 DEFINE INSTRUMENT Test_texture(lmax=0,
       string crystal_fn="Zr.laz",
-      string fcoef_fn="coef_Four_L2.txt",barns=1,lambda_min=0)
+      string fcoef_fn="coef_Four_L2.txt",barns=1,lambda_min=0,string strain_zz="0")
 DECLARE
 %{
   double sample_wx = 0.01;
@@ -61,7 +63,7 @@ COMPONENT init = Union_init()
 AT (0,0,0) ABSOLUTE
 
 COMPONENT texture = Texture_process(crystal_fn=crystal_fn,fcoef_fn=fcoef_fn,lmax_user=lmax,
-interact_fraction=-1,barns=barns,packing_factor=pack,lambda_min=lambda_min,mtex_axes=1)
+interact_fraction=-1,barns=barns,packing_factor=pack,lambda_min=lambda_min,mtex_axes=1,strain_zz=strain_zz)
 AT (0,0,0) ABSOLUTE
 ROTATED (0,0,0) RELATIVE ABSOLUTE
 

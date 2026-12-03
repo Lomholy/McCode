@@ -59,6 +59,16 @@
 * follows from the file size, 16 (lmax + 1) (2 lmax + 1) (2 lmax + 3) / 3 bytes.
 * texture-coefficients.py writes it when --out ends in .bin.
 *
+* Strain:
+* strain_xx, strain_yy, strain_zz, strain_xy, strain_xz and strain_yz give the components of the
+* symmetric strain tensor (tensor components, the engineering shear strain is 2 strain_xy) in the
+* frame of the component, as tiny expressions of the position x, y, z (m) relative to the centre of
+* the geometry, in the same frame, and the time t (s), e.g. strain_zz = "1e-3*(1 + z/0.01)".
+* An expression that uses none of them is a constant strain. When an expression uses x, y, z or t,
+* Union_master splits each path through the geometry into strain_sampling_points segments and
+* evaluates the strain once in each, so the strain is constant inside each segment. Empty
+* expressions give no strain.
+*
 * Algorithm:
 * Described elsewhere, see e.g. <a href="https://doi.org/10.3233/JNR-190117">https://doi.org/10.3233/JNR-190117</a>
 * The calculations are detailed in V. Laliena, M. A. Vicente-Alvarez and J. Campo,
@@ -89,6 +99,13 @@
 * cy:                [1]      y of the direction of c
 * cz:                [1]      z of the direction of c
 * sharp_texture:     [1]      1: keep the cross sections of the last 4 wavevectors, so that the SPLIT copies of a neutron reuse them, tabulate the pole density on the Debye-Scherrer cone of each reflection for each of them, sample the azimuth of kf from the table and multiply the weight by the pole density over the tabulated one, which keeps spots of any sharpness at their width. 0: keep only the last wavevector and sample kf by rejection on the pole density, bounded by its largest value on the sphere, which can give up on cones that only cross the tails of sharp spots. Negative values of the truncated series are set to 0 in both
+* strain_xx:         [string] Tiny expression of x, y, z and t for the xx component of the strain tensor, "" for 0
+* strain_yy:         [string] Tiny expression for the yy component of the strain tensor
+* strain_zz:         [string] Tiny expression for the zz component of the strain tensor
+* strain_xy:         [string] Tiny expression for the xy component of the strain tensor (tensor, not engineering, shear strain)
+* strain_xz:         [string] Tiny expression for the xz component of the strain tensor
+* strain_yz:         [string] Tiny expression for the yz component of the strain tensor
+* strain_sampling_points: [1] Segments of each path through the geometry with constant strain, when a strain expression uses x, y, z or t
 * init:              [string]    Deprecated and unused. Accepted so that instruments written for McStas/McXtrace 3.8.7 and earlier, which name the Union_init component here, still compile.
 *
 * %L
@@ -104,13 +121,18 @@ DEFINE COMPONENT Texture_process // Remember to change the name of process here
 SETTING PARAMETERS(string crystal_fn=0, string fcoef_fn=0, int lmax_user=-1, int mtex_axes=0,
             ax=0, ay=0, az=0, bx=0, by=0, bz=0, cx=0, cy=0, cz=0,
             barns = 0, interact_fraction = -1, packing_factor = 1, lambda_min = 0,
-            int sharp_texture = 0, string init="")
+            int sharp_texture = 0,
+            string strain_xx = "", string strain_yy = "", string strain_zz = "",
+            string strain_xy = "", string strain_xz = "", string strain_yz = "",
+            int strain_sampling_points = 20, string init="")
 
 
 DEPENDENCY "@NCRYSTALFLAGS@"
 
 SHARE
 %{
+  %include "tinyexpr.h"
+  %include "tinyexpr.c"
   %include "union-lib"
 
   %include "read_table-lib"
@@ -215,6 +237,11 @@ SHARE
     // so that the SPLIT copies of a neutron reuse it
     int n_cached;
     struct ki_cache_entry* ki_cache;
+
+    // strain tensor components xx, yy, zz, xy, xz, yz in the frame of the component
+    te_expr* strain_expr[6]; // expressions of strain_point, NULL for 0
+    double strain_point[4];  // x, y, z, t where the strain is evaluated
+    double strain[6];        // strain at strain_point
   };
 
   /////////////////////////////////////////
@@ -1508,6 +1535,18 @@ SHARE
   }
 
 
+  // Fills texture->strain at the position and time of _particle, in the frame of the component
+  void
+  textureStrainAt (struct hkl_info_struct_texture* texture, _class_particle* _particle) {
+    texture->strain_point[0] = _particle->x;
+    texture->strain_point[1] = _particle->y;
+    texture->strain_point[2] = _particle->z;
+    texture->strain_point[3] = _particle->t;
+    for (int i_component = 0; i_component < 6; i_component++) {
+      texture->strain[i_component] = texture->strain_expr[i_component] ? te_eval (texture->strain_expr[i_component]) : 0;
+    }
+  }
+
   #endif /* !TEXTURE_PROCESS_DECL */
 
   // Very important to add a pointer to this struct in the union-lib.h file
@@ -1528,6 +1567,7 @@ SHARE
   Texture_physics_my (double* my, double* k_initial, union data_transfer_union data_transfer, struct focus_data_struct* focus_data, _class_particle* _particle) {
     // k_initial is a pointer to a simple vector with 3 doubles, k[0], k[1], k[2] (wavevector)
     struct hkl_info_struct_texture* texture = data_transfer.pointer_to_a_Texture_physics_storage_struct->hkl_info_storage;
+    textureStrainAt (texture, _particle);
 
     // with SPLIT, the copies of a neutron enter with the same wavevector: kiEntry reuses its cross sections
     *my = kiEntry (k_initial, texture)->coherent_mu;
@@ -1546,6 +1586,7 @@ SHARE
     struct hkl_info_struct_texture* texture = data_transfer.pointer_to_a_Texture_physics_storage_struct->hkl_info_storage;
 
     struct hkl_data_texture* hkl_list = texture->hkl_list; // hkl list
+    textureStrainAt (texture, _particle);
     // cross sections of this wavevector, normally the front entry left by Texture_physics_my
     struct ki_cache_entry* cache_entry = kiEntry (k_initial, texture);
 
@@ -1815,6 +1856,34 @@ INITIALIZE
   This_process.probability_for_scattering_function = &Texture_physics_my;
   This_process.scattering_function = &Texture_physics_scattering;
 
+  // strain: Union_master samples strain_sampling_points segments of each path when it depends on x, y, z or t
+  const char* strain_names[6] = { "strain_xx", "strain_yy", "strain_zz", "strain_xy", "strain_xz", "strain_yz" };
+  const char* strain_exprs[6] = { strain_xx, strain_yy, strain_zz, strain_xy, strain_xz, strain_yz };
+  const char* point_names[4] = { "x", "y", "z", "t" };
+  double* point_addresses[4] = { texture.strain_point, texture.strain_point + 1, texture.strain_point + 2, texture.strain_point + 3 };
+  for (int i_component = 0; i_component < 6; i_component++) {
+    texture.strain_expr[i_component] = NULL;
+    if (!strain_exprs[i_component] || !strcmp (strain_exprs[i_component], "")) {
+      continue;
+    }
+    int err;
+    texture.strain_expr[i_component] = te_compile_vars (strain_exprs[i_component], point_names, point_addresses, 4, -1, &err);
+    if (!texture.strain_expr[i_component]) {
+      fprintf (stderr, "Texture_process: %s: failed to parse %s \"%s\" (tinyexpr error near character %d)\n", NAME_CURRENT_COMP, strain_names[i_component],
+               strain_exprs[i_component], err);
+      exit (-1);
+    }
+    for (int i_var = 0; i_var < 4; i_var++) {
+      if (te_depends_on (strain_exprs[i_component], point_names, point_addresses, 4, i_var)) {
+        This_process.sampling_points = strain_sampling_points;
+      }
+    }
+  }
+  if (This_process.sampling_points != -1 && strain_sampling_points < 1) {
+    fprintf (stderr, "Texture_process: %s: strain_sampling_points must be at least 1, not %d\n", NAME_CURRENT_COMP, strain_sampling_points);
+    exit (-1);
+  }
+
   // This will be the same for all process's, and can thus be moved to an include.
   This_process.process_p_interact = interact_fraction;
   sprintf (This_process.name, "%s", NAME_CURRENT_COMP);
@@ -1891,6 +1960,10 @@ FINALLY
   free (texture.plm_ki);
   free (texture.cos_m_phi);
   free (texture.sin_m_phi);
+
+  for (int i_component = 0; i_component < 6; i_component++) {
+    te_free (texture.strain_expr[i_component]);
+  }
 
   union_release (NAME_CURRENT_COMP);
 %}
