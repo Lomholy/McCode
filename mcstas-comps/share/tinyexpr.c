@@ -58,78 +58,40 @@ For log = natural log uncomment the next line. */
 #endif
 
 
-typedef double (*te_fun2)(double, double);
-
+/* Operation codes of the expression nodes. */
 enum {
-    TOK_NULL = TE_CLOSURE7+1, TOK_ERROR, TOK_END, TOK_SEP,
-    TOK_OPEN, TOK_CLOSE, TOK_NUMBER, TOK_VARIABLE, TOK_INFIX
+    TE_OP_CONST, TE_OP_VAR,
+    TE_OP_NEG, TE_OP_ADD, TE_OP_SUB, TE_OP_MUL, TE_OP_DIV, TE_OP_POW, TE_OP_FMOD, TE_OP_COMMA,
+    TE_OP_ABS, TE_OP_ACOS, TE_OP_ASIN, TE_OP_ATAN, TE_OP_ATAN2, TE_OP_CEIL, TE_OP_COS, TE_OP_COSH,
+    TE_OP_E, TE_OP_EXP, TE_OP_FAC, TE_OP_FLOOR, TE_OP_GAUSS, TE_OP_HVS, TE_OP_LN, TE_OP_LOG,
+    TE_OP_LOG10, TE_OP_NCR, TE_OP_NPR, TE_OP_PI, TE_OP_SIN, TE_OP_SINH, TE_OP_SQRT, TE_OP_TAN,
+    TE_OP_TANH
 };
 
-
-enum {TE_CONSTANT = 1};
+enum {
+    TOK_NULL, TOK_ERROR, TOK_END, TOK_SEP,
+    TOK_OPEN, TOK_CLOSE, TOK_NUMBER, TOK_VARIABLE, TOK_INFIX, TOK_FUNCTION
+};
 
 
 typedef struct state {
     const char *start;
     const char *next;
     int type;
-    union {double value; const double *bound; const void *function;};
-    void *context;
+    int op;
+    int arity;
+    double value;
+    const double *bound;
 
     const te_variable *lookup;
     int lookup_len;
+
+    te_expr *buf;
+    int overflow;
 } state;
 
 
-#define TYPE_MASK(TYPE) ((TYPE)&0x0000001F)
-
-#define IS_PURE(TYPE) (((TYPE) & TE_FLAG_PURE) != 0)
-#define IS_FUNCTION(TYPE) (((TYPE) & TE_FUNCTION0) != 0)
-#define IS_CLOSURE(TYPE) (((TYPE) & TE_CLOSURE0) != 0)
-#define ARITY(TYPE) ( ((TYPE) & (TE_FUNCTION0 | TE_CLOSURE0)) ? ((TYPE) & 0x00000007) : 0 )
-#define NEW_EXPR(type, ...) new_expr((type), (const te_expr*[]){__VA_ARGS__})
-#define CHECK_NULL(ptr, ...) if ((ptr) == NULL) { __VA_ARGS__; return NULL; }
-
-static te_expr *new_expr(const int type, const te_expr *parameters[]) {
-    const int arity = ARITY(type);
-    const int psize = sizeof(void*) * arity;
-    const int size = (sizeof(te_expr) - sizeof(void*)) + psize + (IS_CLOSURE(type) ? sizeof(void*) : 0);
-    te_expr *ret = malloc(size);
-    CHECK_NULL(ret);
-
-    memset(ret, 0, size);
-    if (arity && parameters) {
-        memcpy(ret->parameters, parameters, psize);
-    }
-    ret->type = type;
-    ret->bound = 0;
-    return ret;
-}
-
-
-void te_free_parameters(te_expr *n) {
-    if (!n) return;
-    switch (TYPE_MASK(n->type)) {
-        case TE_FUNCTION7: case TE_CLOSURE7: te_free(n->parameters[6]);     /* Falls through. */
-        case TE_FUNCTION6: case TE_CLOSURE6: te_free(n->parameters[5]);     /* Falls through. */
-        case TE_FUNCTION5: case TE_CLOSURE5: te_free(n->parameters[4]);     /* Falls through. */
-        case TE_FUNCTION4: case TE_CLOSURE4: te_free(n->parameters[3]);     /* Falls through. */
-        case TE_FUNCTION3: case TE_CLOSURE3: te_free(n->parameters[2]);     /* Falls through. */
-        case TE_FUNCTION2: case TE_CLOSURE2: te_free(n->parameters[1]);     /* Falls through. */
-        case TE_FUNCTION1: case TE_CLOSURE1: te_free(n->parameters[0]);
-    }
-}
-
-
-void te_free(te_expr *n) {
-    if (!n) return;
-    te_free_parameters(n);
-    free(n);
-}
-
-
-static double pi(void) {return 3.14159265358979323846;}
-static double e(void) {return 2.71828182845904523536;}
+#pragma acc routine seq
 static double fac(double a) {/* simplest version of fac */
     if (a < 0.0)
         return NAN;
@@ -144,6 +106,7 @@ static double fac(double a) {/* simplest version of fac */
     }
     return (double)result;
 }
+#pragma acc routine seq
 static double ncr(double n, double r) {
     if (n < 0.0 || r < 0.0 || n < r) return NAN;
     if (n > UINT_MAX || r > UINT_MAX) return INFINITY;
@@ -158,64 +121,109 @@ static double ncr(double n, double r) {
     }
     return result;
 }
+#pragma acc routine seq
 static double npr(double n, double r) {return ncr(n, r) * fac(r);}
+#pragma acc routine seq
 static double hvs(double x, double t, double a, double b) {
     if (x>t){
       return a;
     }
     return b;
 }
+#pragma acc routine seq
 static double gauss(double A, double sig, double x){
   double inv_sqrt_2pi = 0.3989422804;
   double result = A * inv_sqrt_2pi / sig * exp(-0.5 * (x * x) / (sig * sig));
   return result;
 }
 
-#ifdef _MSC_VER
-#pragma function (ceil)
-#pragma function (floor)
-#endif
 
-static const te_variable functions[] = {
-    /* must be in alphabetical order */
-    {"abs", fabs,     TE_FUNCTION1 | TE_FLAG_PURE, 0},
-    {"acos", acos,    TE_FUNCTION1 | TE_FLAG_PURE, 0},
-    {"asin", asin,    TE_FUNCTION1 | TE_FLAG_PURE, 0},
-    #ifndef OPENACC
-    {"atan", atan,    TE_FUNCTION1 | TE_FLAG_PURE, 0},
-    #endif
-    {"atan2", atan2,  TE_FUNCTION2 | TE_FLAG_PURE, 0},
-    {"ceil", ceil,    TE_FUNCTION1 | TE_FLAG_PURE, 0},
-    {"cos", cos,      TE_FUNCTION1 | TE_FLAG_PURE, 0},
-    {"cosh", cosh,    TE_FUNCTION1 | TE_FLAG_PURE, 0},
-    {"e", e,          TE_FUNCTION0 | TE_FLAG_PURE, 0},
-    {"exp", exp,      TE_FUNCTION1 | TE_FLAG_PURE, 0},
-    {"fac", fac,      TE_FUNCTION1 | TE_FLAG_PURE, 0},
-    {"floor", floor,  TE_FUNCTION1 | TE_FLAG_PURE, 0},
-    {"gauss", gauss,  TE_FUNCTION3 | TE_FLAG_PURE, 0},
-    {"hvs", hvs,      TE_FUNCTION4 | TE_FLAG_PURE, 0},
-    {"ln", log,       TE_FUNCTION1 | TE_FLAG_PURE, 0},
+/* Applies operation op to the argument values x. */
+#pragma acc routine seq
+static double te_apply(int op, const double *x) {
+    switch (op) {
+        case TE_OP_NEG: return -x[0];
+        case TE_OP_ADD: return x[0] + x[1];
+        case TE_OP_SUB: return x[0] - x[1];
+        case TE_OP_MUL: return x[0] * x[1];
+        case TE_OP_DIV: return x[0] / x[1];
+        case TE_OP_POW: return pow(x[0], x[1]);
+        case TE_OP_FMOD: return fmod(x[0], x[1]);
+        case TE_OP_COMMA: return x[1];
+        case TE_OP_ABS: return fabs(x[0]);
+        case TE_OP_ACOS: return acos(x[0]);
+        case TE_OP_ASIN: return asin(x[0]);
+        case TE_OP_ATAN: return atan(x[0]);
+        case TE_OP_ATAN2: return atan2(x[0], x[1]);
+        case TE_OP_CEIL: return ceil(x[0]);
+        case TE_OP_COS: return cos(x[0]);
+        case TE_OP_COSH: return cosh(x[0]);
+        case TE_OP_E: return 2.71828182845904523536;
+        case TE_OP_EXP: return exp(x[0]);
+        case TE_OP_FAC: return fac(x[0]);
+        case TE_OP_FLOOR: return floor(x[0]);
+        case TE_OP_GAUSS: return gauss(x[0], x[1], x[2]);
+        case TE_OP_HVS: return hvs(x[0], x[1], x[2], x[3]);
+        case TE_OP_LN: return log(x[0]);
 #ifdef TE_NAT_LOG
-    {"log", log,      TE_FUNCTION1 | TE_FLAG_PURE, 0},
+        case TE_OP_LOG: return log(x[0]);
 #else
-    {"log", log10,    TE_FUNCTION1 | TE_FLAG_PURE, 0},
+        case TE_OP_LOG: return log10(x[0]);
 #endif
-    {"log10", log10,  TE_FUNCTION1 | TE_FLAG_PURE, 0},
-    {"ncr", ncr,      TE_FUNCTION2 | TE_FLAG_PURE, 0},
-    {"npr", npr,      TE_FUNCTION2 | TE_FLAG_PURE, 0},
-    {"pi", pi,        TE_FUNCTION0 | TE_FLAG_PURE, 0},
-    {"pow", pow,      TE_FUNCTION2 | TE_FLAG_PURE, 0},
-    {"sin", sin,      TE_FUNCTION1 | TE_FLAG_PURE, 0},
-    {"sinh", sinh,    TE_FUNCTION1 | TE_FLAG_PURE, 0},
-    {"sqrt", sqrt,    TE_FUNCTION1 | TE_FLAG_PURE, 0},
-    {"tan", tan,      TE_FUNCTION1 | TE_FLAG_PURE, 0},
-    {"tanh", tanh,    TE_FUNCTION1 | TE_FLAG_PURE, 0},
-    {0, 0, 0, 0}
+        case TE_OP_LOG10: return log10(x[0]);
+        case TE_OP_NCR: return ncr(x[0], x[1]);
+        case TE_OP_NPR: return npr(x[0], x[1]);
+        case TE_OP_PI: return 3.14159265358979323846;
+        case TE_OP_SIN: return sin(x[0]);
+        case TE_OP_SINH: return sinh(x[0]);
+        case TE_OP_SQRT: return sqrt(x[0]);
+        case TE_OP_TAN: return tan(x[0]);
+        case TE_OP_TANH: return tanh(x[0]);
+        default: return NAN;
+    }
+}
+
+
+typedef struct te_builtin {
+    const char *name;
+    int op;
+    int arity;
+} te_builtin;
+
+static const te_builtin functions[] = {
+    /* must be in alphabetical order */
+    {"abs", TE_OP_ABS, 1},
+    {"acos", TE_OP_ACOS, 1},
+    {"asin", TE_OP_ASIN, 1},
+    {"atan", TE_OP_ATAN, 1},
+    {"atan2", TE_OP_ATAN2, 2},
+    {"ceil", TE_OP_CEIL, 1},
+    {"cos", TE_OP_COS, 1},
+    {"cosh", TE_OP_COSH, 1},
+    {"e", TE_OP_E, 0},
+    {"exp", TE_OP_EXP, 1},
+    {"fac", TE_OP_FAC, 1},
+    {"floor", TE_OP_FLOOR, 1},
+    {"gauss", TE_OP_GAUSS, 3},
+    {"hvs", TE_OP_HVS, 4},
+    {"ln", TE_OP_LN, 1},
+    {"log", TE_OP_LOG, 1},
+    {"log10", TE_OP_LOG10, 1},
+    {"ncr", TE_OP_NCR, 2},
+    {"npr", TE_OP_NPR, 2},
+    {"pi", TE_OP_PI, 0},
+    {"pow", TE_OP_POW, 2},
+    {"sin", TE_OP_SIN, 1},
+    {"sinh", TE_OP_SINH, 1},
+    {"sqrt", TE_OP_SQRT, 1},
+    {"tan", TE_OP_TAN, 1},
+    {"tanh", TE_OP_TANH, 1},
+    {0, 0, 0}
 };
 
-static const te_variable *find_builtin(const char *name, int len) {
+static const te_builtin *find_builtin(const char *name, int len) {
     int imin = 0;
-    int imax = sizeof(functions) / sizeof(te_variable) - 2;
+    int imax = sizeof(functions) / sizeof(te_builtin) - 2;
 
     /*Binary search.*/
     while (imax >= imin) {
@@ -248,13 +256,23 @@ static const te_variable *find_lookup(const state *s, const char *name, int len)
 }
 
 
+/* Appends a node to the parse buffer; returns its index, or -1 when the buffer is full. */
+static int new_node(state *s, int op, int nargs, int a0, int a1) {
+    if (s->buf->n >= TE_MAX_OPS) {
+        s->overflow = 1;
+        return -1;
+    }
+    te_node *nd = &s->buf->nodes[s->buf->n];
+    memset(nd, 0, sizeof(te_node));
+    nd->op = op;
+    nd->nargs = nargs;
+    nd->args[0] = a0;
+    nd->args[1] = a1;
+    return s->buf->n++;
+}
 
-static double add(double a, double b) {return a + b;}
-static double sub(double a, double b) {return a - b;}
-static double mul(double a, double b) {return a * b;}
-static double divide(double a, double b) {return a / b;}
-static double negate(double a) {return -a;}
-static double comma(double a, double b) {(void)a; return b;}
+#define NODE(i) (s->buf->nodes[(i)])
+#define CHECK(i) if ((i) < 0) return -1
 
 
 void next_token(state *s) {
@@ -277,41 +295,30 @@ void next_token(state *s) {
                 const char *start;
                 start = s->next;
                 while (isalpha(s->next[0]) || isdigit(s->next[0]) || (s->next[0] == '_')) s->next++;
-                
+
                 const te_variable *var = find_lookup(s, start, s->next - start);
-                if (!var) var = find_builtin(start, s->next - start);
+                const te_builtin *fn = var ? 0 : find_builtin(start, s->next - start);
 
-                if (!var) {
-                    s->type = TOK_ERROR;
+                if (var && var->type == TE_VARIABLE) {
+                    s->type = TOK_VARIABLE;
+                    s->bound = var->address;
+                } else if (fn) {
+                    s->type = TOK_FUNCTION;
+                    s->op = fn->op;
+                    s->arity = fn->arity;
                 } else {
-                    switch(TYPE_MASK(var->type))
-                    {
-                        case TE_VARIABLE:
-                            s->type = TOK_VARIABLE;
-                            s->bound = var->address;
-                            break;
-
-                        case TE_CLOSURE0: case TE_CLOSURE1: case TE_CLOSURE2: case TE_CLOSURE3:         /* Falls through. */
-                        case TE_CLOSURE4: case TE_CLOSURE5: case TE_CLOSURE6: case TE_CLOSURE7:         /* Falls through. */
-                            s->context = var->context;                                                  /* Falls through. */
-
-                        case TE_FUNCTION0: case TE_FUNCTION1: case TE_FUNCTION2: case TE_FUNCTION3:     /* Falls through. */
-                        case TE_FUNCTION4: case TE_FUNCTION5: case TE_FUNCTION6: case TE_FUNCTION7:     /* Falls through. */
-                            s->type = var->type;
-                            s->function = var->address;
-                            break;
-                    }
+                    s->type = TOK_ERROR;
                 }
 
             } else {
                 /* Look for an operator or special character. */
                 switch (s->next++[0]) {
-                    case '+': s->type = TOK_INFIX; s->function = add; break;
-                    case '-': s->type = TOK_INFIX; s->function = sub; break;
-                    case '*': s->type = TOK_INFIX; s->function = mul; break;
-                    case '/': s->type = TOK_INFIX; s->function = divide; break;
-                    case '^': s->type = TOK_INFIX; s->function = pow; break;
-                    case '%': s->type = TOK_INFIX; s->function = fmod; break;
+                    case '+': s->type = TOK_INFIX; s->op = TE_OP_ADD; break;
+                    case '-': s->type = TOK_INFIX; s->op = TE_OP_SUB; break;
+                    case '*': s->type = TOK_INFIX; s->op = TE_OP_MUL; break;
+                    case '/': s->type = TOK_INFIX; s->op = TE_OP_DIV; break;
+                    case '^': s->type = TOK_INFIX; s->op = TE_OP_POW; break;
+                    case '%': s->type = TOK_INFIX; s->op = TE_OP_FMOD; break;
                     case '(': s->type = TOK_OPEN; break;
                     case ')': s->type = TOK_CLOSE; break;
                     case ',': s->type = TOK_SEP; break;
@@ -324,83 +331,60 @@ void next_token(state *s) {
 }
 
 
-static te_expr *list(state *s);
-static te_expr *expr(state *s);
-static te_expr *power(state *s);
+static int list(state *s);
+static int expr(state *s);
+static int power(state *s);
 
-static te_expr *base(state *s) {
+static int base(state *s) {
     /* <base>      =    <constant> | <variable> | <function-0> {"(" ")"} | <function-1> <power> | <function-X> "(" <expr> {"," <expr>} ")" | "(" <list> ")" */
-    te_expr *ret;
-    int arity;
+    int ret, arity, op;
 
-    switch (TYPE_MASK(s->type)) {
+    switch (s->type) {
         case TOK_NUMBER:
-            ret = new_expr(TE_CONSTANT, 0);
-            CHECK_NULL(ret);
+            ret = new_node(s, TE_OP_CONST, 0, 0, 0);
+            CHECK(ret);
 
-            ret->value = s->value;
+            NODE(ret).value = s->value;
             next_token(s);
             break;
 
         case TOK_VARIABLE:
-            ret = new_expr(TE_VARIABLE, 0);
-            CHECK_NULL(ret);
+            ret = new_node(s, TE_OP_VAR, 0, 0, 0);
+            CHECK(ret);
 
-            ret->bound = s->bound;
+            NODE(ret).bound = s->bound;
             next_token(s);
             break;
 
-        case TE_FUNCTION0:
-        case TE_CLOSURE0:
-            ret = new_expr(s->type, 0);
-            CHECK_NULL(ret);
-
-            ret->function = s->function;
-            if (IS_CLOSURE(s->type)) ret->parameters[0] = s->context;
+        case TOK_FUNCTION:
+            arity = s->arity;
+            op = s->op;
+            ret = new_node(s, op, arity, 0, 0);
+            CHECK(ret);
             next_token(s);
-            if (s->type == TOK_OPEN) {
-                next_token(s);
-                if (s->type != TOK_CLOSE) {
-                    s->type = TOK_ERROR;
-                } else {
+
+            if (arity == 0) {
+                if (s->type == TOK_OPEN) {
                     next_token(s);
+                    if (s->type != TOK_CLOSE) {
+                        s->type = TOK_ERROR;
+                    } else {
+                        next_token(s);
+                    }
                 }
-            }
-            break;
-
-        case TE_FUNCTION1:
-        case TE_CLOSURE1:
-            ret = new_expr(s->type, 0);
-            CHECK_NULL(ret);
-
-            ret->function = s->function;
-            if (IS_CLOSURE(s->type)) ret->parameters[1] = s->context;
-            next_token(s);
-            ret->parameters[0] = power(s);
-            CHECK_NULL(ret->parameters[0], te_free(ret));
-            break;
-
-        case TE_FUNCTION2: case TE_FUNCTION3: case TE_FUNCTION4:
-        case TE_FUNCTION5: case TE_FUNCTION6: case TE_FUNCTION7:
-        case TE_CLOSURE2: case TE_CLOSURE3: case TE_CLOSURE4:
-        case TE_CLOSURE5: case TE_CLOSURE6: case TE_CLOSURE7:
-            arity = ARITY(s->type);
-
-            ret = new_expr(s->type, 0);
-            CHECK_NULL(ret);
-
-            ret->function = s->function;
-            if (IS_CLOSURE(s->type)) ret->parameters[arity] = s->context;
-            next_token(s);
-
-            if (s->type != TOK_OPEN) {
+            } else if (arity == 1) {
+                int a = power(s);
+                CHECK(a);
+                NODE(ret).args[0] = a;
+            } else if (s->type != TOK_OPEN) {
                 s->type = TOK_ERROR;
             } else {
                 int i;
                 for(i = 0; i < arity; i++) {
                     next_token(s);
-                    ret->parameters[i] = expr(s);
-                    CHECK_NULL(ret->parameters[i], te_free(ret));
+                    int a = expr(s);
+                    CHECK(a);
+                    NODE(ret).args[i] = a;
 
                     if(s->type != TOK_SEP) {
                         break;
@@ -412,13 +396,12 @@ static te_expr *base(state *s) {
                     next_token(s);
                 }
             }
-
             break;
 
         case TOK_OPEN:
             next_token(s);
             ret = list(s);
-            CHECK_NULL(ret);
+            CHECK(ret);
 
             if (s->type != TOK_CLOSE) {
                 s->type = TOK_ERROR;
@@ -428,11 +411,11 @@ static te_expr *base(state *s) {
             break;
 
         default:
-            ret = new_expr(0, 0);
-            CHECK_NULL(ret);
+            ret = new_node(s, TE_OP_CONST, 0, 0, 0);
+            CHECK(ret);
 
             s->type = TOK_ERROR;
-            ret->value = NAN;
+            NODE(ret).value = NAN;
             break;
     }
 
@@ -440,103 +423,78 @@ static te_expr *base(state *s) {
 }
 
 
-static te_expr *power(state *s) {
+static int power(state *s) {
     /* <power>     =    {("-" | "+")} <base> */
     int sign = 1;
-    while (s->type == TOK_INFIX && (s->function == add || s->function == sub)) {
-        if (s->function == sub) sign = -sign;
+    while (s->type == TOK_INFIX && (s->op == TE_OP_ADD || s->op == TE_OP_SUB)) {
+        if (s->op == TE_OP_SUB) sign = -sign;
         next_token(s);
     }
 
-    te_expr *ret;
+    int ret = base(s);
+    CHECK(ret);
 
-    if (sign == 1) {
-        ret = base(s);
-    } else {
-        te_expr *b = base(s);
-        CHECK_NULL(b);
-
-        ret = NEW_EXPR(TE_FUNCTION1 | TE_FLAG_PURE, b);
-        CHECK_NULL(ret, te_free(b));
-
-        ret->function = negate;
+    if (sign == -1) {
+        ret = new_node(s, TE_OP_NEG, 1, ret, 0);
     }
 
     return ret;
 }
 
 #ifdef TE_POW_FROM_RIGHT
-static te_expr *factor(state *s) {
+static int factor(state *s) {
     /* <factor>    =    <power> {"^" <power>} */
-    te_expr *ret = power(s);
-    CHECK_NULL(ret);
+    int ret = power(s);
+    CHECK(ret);
 
     int neg = 0;
 
-    if (ret->type == (TE_FUNCTION1 | TE_FLAG_PURE) && ret->function == negate) {
-        te_expr *se = ret->parameters[0];
-        free(ret);
-        ret = se;
+    if (NODE(ret).op == TE_OP_NEG) {
+        ret = NODE(ret).args[0];
         neg = 1;
     }
 
-    te_expr *insertion = 0;
+    int insertion = -1;
 
-    while (s->type == TOK_INFIX && (s->function == pow)) {
-        te_fun2 t = s->function;
+    while (s->type == TOK_INFIX && s->op == TE_OP_POW) {
         next_token(s);
+        int p = power(s);
+        CHECK(p);
 
-        if (insertion) {
+        if (insertion >= 0) {
             /* Make exponentiation go right-to-left. */
-            te_expr *p = power(s);
-            CHECK_NULL(p, te_free(ret));
+            int insert = new_node(s, TE_OP_POW, 2, NODE(insertion).args[1], p);
+            CHECK(insert);
 
-            te_expr *insert = NEW_EXPR(TE_FUNCTION2 | TE_FLAG_PURE, insertion->parameters[1], p);
-            CHECK_NULL(insert, te_free(p), te_free(ret));
-
-            insert->function = t;
-            insertion->parameters[1] = insert;
+            NODE(insertion).args[1] = insert;
             insertion = insert;
         } else {
-            te_expr *p = power(s);
-            CHECK_NULL(p, te_free(ret));
+            ret = new_node(s, TE_OP_POW, 2, ret, p);
+            CHECK(ret);
 
-            te_expr *prev = ret;
-            ret = NEW_EXPR(TE_FUNCTION2 | TE_FLAG_PURE, ret, p);
-            CHECK_NULL(ret, te_free(p), te_free(prev));
-
-            ret->function = t;
             insertion = ret;
         }
     }
 
     if (neg) {
-        te_expr *prev = ret;
-        ret = NEW_EXPR(TE_FUNCTION1 | TE_FLAG_PURE, ret);
-        CHECK_NULL(ret, te_free(prev));
-
-        ret->function = negate;
+        ret = new_node(s, TE_OP_NEG, 1, ret, 0);
     }
 
     return ret;
 }
 #else
-static te_expr *factor(state *s) {
+static int factor(state *s) {
     /* <factor>    =    <power> {"^" <power>} */
-    te_expr *ret = power(s);
-    CHECK_NULL(ret);
+    int ret = power(s);
+    CHECK(ret);
 
-    while (s->type == TOK_INFIX && (s->function == pow)) {
-        te_fun2 t = s->function;
+    while (s->type == TOK_INFIX && s->op == TE_OP_POW) {
         next_token(s);
-        te_expr *p = power(s);
-        CHECK_NULL(p, te_free(ret));
+        int p = power(s);
+        CHECK(p);
 
-        te_expr *prev = ret;
-        ret = NEW_EXPR(TE_FUNCTION2 | TE_FLAG_PURE, ret, p);
-        CHECK_NULL(ret, te_free(p), te_free(prev));
-
-        ret->function = t;
+        ret = new_node(s, TE_OP_POW, 2, ret, p);
+        CHECK(ret);
     }
 
     return ret;
@@ -545,141 +503,114 @@ static te_expr *factor(state *s) {
 
 
 
-static te_expr *term(state *s) {
+static int term(state *s) {
     /* <term>      =    <factor> {("*" | "/" | "%") <factor>} */
-    te_expr *ret = factor(s);
-    CHECK_NULL(ret);
+    int ret = factor(s);
+    CHECK(ret);
 
-    while (s->type == TOK_INFIX && (s->function == mul || s->function == divide || s->function == fmod)) {
-        te_fun2 t = s->function;
+    while (s->type == TOK_INFIX && (s->op == TE_OP_MUL || s->op == TE_OP_DIV || s->op == TE_OP_FMOD)) {
+        int op = s->op;
         next_token(s);
-        te_expr *f = factor(s);
-        CHECK_NULL(f, te_free(ret));
+        int f = factor(s);
+        CHECK(f);
 
-        te_expr *prev = ret;
-        ret = NEW_EXPR(TE_FUNCTION2 | TE_FLAG_PURE, ret, f);
-        CHECK_NULL(ret, te_free(f), te_free(prev));
-
-        ret->function = t;
+        ret = new_node(s, op, 2, ret, f);
+        CHECK(ret);
     }
 
     return ret;
 }
 
 
-static te_expr *expr(state *s) {
+static int expr(state *s) {
     /* <expr>      =    <term> {("+" | "-") <term>} */
-    te_expr *ret = term(s);
-    CHECK_NULL(ret);
+    int ret = term(s);
+    CHECK(ret);
 
-    while (s->type == TOK_INFIX && (s->function == add || s->function == sub)) {
-        te_fun2 t = s->function;
+    while (s->type == TOK_INFIX && (s->op == TE_OP_ADD || s->op == TE_OP_SUB)) {
+        int op = s->op;
         next_token(s);
-        te_expr *te = term(s);
-        CHECK_NULL(te, te_free(ret));
+        int te = term(s);
+        CHECK(te);
 
-        te_expr *prev = ret;
-        ret = NEW_EXPR(TE_FUNCTION2 | TE_FLAG_PURE, ret, te);
-        CHECK_NULL(ret, te_free(te), te_free(prev));
-
-        ret->function = t;
+        ret = new_node(s, op, 2, ret, te);
+        CHECK(ret);
     }
 
     return ret;
 }
 
 
-static te_expr *list(state *s) {
+static int list(state *s) {
     /* <list>      =    <expr> {"," <expr>} */
-    te_expr *ret = expr(s);
-    CHECK_NULL(ret);
+    int ret = expr(s);
+    CHECK(ret);
 
     while (s->type == TOK_SEP) {
         next_token(s);
-        te_expr *e = expr(s);
-        CHECK_NULL(e, te_free(ret));
+        int e = expr(s);
+        CHECK(e);
 
-        te_expr *prev = ret;
-        ret = NEW_EXPR(TE_FUNCTION2 | TE_FLAG_PURE, ret, e);
-        CHECK_NULL(ret, te_free(e), te_free(prev));
-
-        ret->function = comma;
+        ret = new_node(s, TE_OP_COMMA, 2, ret, e);
+        CHECK(ret);
     }
 
     return ret;
 }
 
+#undef NODE
+#undef CHECK
 
-#define TE_FUN(...) ((double(*)(__VA_ARGS__))n->function)
-#define M(e) te_eval(n->parameters[e])
 
-
+#pragma acc routine seq
 double te_eval(const te_expr *n) {
-    if (!n) return NAN;
+    double v[TE_MAX_OPS];
+    double x[4];
+    int i, k;
+    if (!n || n->n < 1) return NAN;
 
-    switch(TYPE_MASK(n->type)) {
-        case TE_CONSTANT: return n->value;
-        case TE_VARIABLE: return *n->bound;
-
-        case TE_FUNCTION0: case TE_FUNCTION1: case TE_FUNCTION2: case TE_FUNCTION3:
-        case TE_FUNCTION4: case TE_FUNCTION5: case TE_FUNCTION6: case TE_FUNCTION7:
-            switch(ARITY(n->type)) {
-                case 0: return TE_FUN(void)();
-                case 1: return TE_FUN(double)(M(0));
-                case 2: return TE_FUN(double, double)(M(0), M(1));
-                case 3: return TE_FUN(double, double, double)(M(0), M(1), M(2));
-                case 4: return TE_FUN(double, double, double, double)(M(0), M(1), M(2), M(3));
-                case 5: return TE_FUN(double, double, double, double, double)(M(0), M(1), M(2), M(3), M(4));
-                case 6: return TE_FUN(double, double, double, double, double, double)(M(0), M(1), M(2), M(3), M(4), M(5));
-                case 7: return TE_FUN(double, double, double, double, double, double, double)(M(0), M(1), M(2), M(3), M(4), M(5), M(6));
-                default: return NAN;
-            }
-
-        case TE_CLOSURE0: case TE_CLOSURE1: case TE_CLOSURE2: case TE_CLOSURE3:
-        case TE_CLOSURE4: case TE_CLOSURE5: case TE_CLOSURE6: case TE_CLOSURE7:
-            switch(ARITY(n->type)) {
-                case 0: return TE_FUN(void*)(n->parameters[0]);
-                case 1: return TE_FUN(void*, double)(n->parameters[1], M(0));
-                case 2: return TE_FUN(void*, double, double)(n->parameters[2], M(0), M(1));
-                case 3: return TE_FUN(void*, double, double, double)(n->parameters[3], M(0), M(1), M(2));
-                case 4: return TE_FUN(void*, double, double, double, double)(n->parameters[4], M(0), M(1), M(2), M(3));
-                case 5: return TE_FUN(void*, double, double, double, double, double)(n->parameters[5], M(0), M(1), M(2), M(3), M(4));
-                case 6: return TE_FUN(void*, double, double, double, double, double, double)(n->parameters[6], M(0), M(1), M(2), M(3), M(4), M(5));
-                case 7: return TE_FUN(void*, double, double, double, double, double, double, double)(n->parameters[7], M(0), M(1), M(2), M(3), M(4), M(5), M(6));
-                default: return NAN;
-            }
-
-        default: return NAN;
+    for (i = 0; i < n->n; i++) {
+        const te_node *nd = &n->nodes[i];
+        switch (nd->op) {
+            case TE_OP_CONST: v[i] = nd->value; break;
+            case TE_OP_VAR: v[i] = *nd->bound; break;
+            default:
+                for (k = 0; k < nd->nargs; k++) x[k] = v[nd->args[k]];
+                v[i] = te_apply(nd->op, x);
+                break;
+        }
     }
-
+    return v[n->n - 1];
 }
 
-#undef TE_FUN
-#undef M
 
-static void optimize(te_expr *n) {
-    /* Evaluates as much as possible. */
-    if (n->type == TE_CONSTANT) return;
-    if (n->type == TE_VARIABLE) return;
+/* Folds every operation whose arguments are all constants into a constant. */
+static void optimize(te_expr *e, int i) {
+    te_node *nd = &e->nodes[i];
+    double x[4];
+    int k, known = 1;
+    if (nd->op == TE_OP_CONST || nd->op == TE_OP_VAR) return;
 
-    /* Only optimize out functions flagged as pure. */
-    if (IS_PURE(n->type)) {
-        const int arity = ARITY(n->type);
-        int known = 1;
-        int i;
-        for (i = 0; i < arity; ++i) {
-            optimize(n->parameters[i]);
-            if (((te_expr*)(n->parameters[i]))->type != TE_CONSTANT) {
-                known = 0;
-            }
-        }
-        if (known) {
-            const double value = te_eval(n);
-            te_free_parameters(n);
-            n->type = TE_CONSTANT;
-            n->value = value;
-        }
+    for (k = 0; k < nd->nargs; k++) {
+        optimize(e, nd->args[k]);
+        if (e->nodes[nd->args[k]].op != TE_OP_CONST) known = 0;
+        else x[k] = e->nodes[nd->args[k]].value;
     }
+    if (known) {
+        nd->value = te_apply(nd->op, x);
+        nd->op = TE_OP_CONST;
+        nd->nargs = 0;
+    }
+}
+
+
+/* Copies the tree rooted at node i of src into dst, children before parents. */
+static int compact(const te_expr *src, int i, te_expr *dst) {
+    te_node nd = src->nodes[i];
+    int k;
+    for (k = 0; k < nd.nargs; k++) nd.args[k] = compact(src, nd.args[k], dst);
+    dst->nodes[dst->n] = nd;
+    return dst->n++;
 }
 
 
@@ -688,26 +619,45 @@ te_expr *te_compile(const char *expression, const te_variable *variables, int va
     s.start = s.next = expression;
     s.lookup = variables;
     s.lookup_len = var_count;
-
-    next_token(&s);
-    te_expr *root = list(&s);
-    if (root == NULL) {
+    s.overflow = 0;
+    s.buf = malloc(sizeof(te_expr));
+    te_expr *out = malloc(sizeof(te_expr));
+    if (!s.buf || !out) {
+        free(s.buf);
+        free(out);
         if (error) *error = -1;
         return NULL;
     }
+    s.buf->n = 0;
+    out->n = 0;
 
-    if (s.type != TOK_END) {
-        te_free(root);
+    next_token(&s);
+    int root = list(&s);
+
+    if (root < 0 || s.type != TOK_END) {
+        if (s.overflow) {
+            fprintf(stderr, "tinyexpr: expression \"%s\" needs more than TE_MAX_OPS=%d operations; "
+                    "raise it with DEPENDENCY \"-DTE_MAX_OPS=<N>\"\n", expression, TE_MAX_OPS);
+        }
+        free(s.buf);
+        free(out);
         if (error) {
             *error = (s.next - s.start);
             if (*error == 0) *error = 1;
         }
-        return 0;
-    } else {
-        optimize(root);
-        if (error) *error = 0;
-        return root;
+        return NULL;
     }
+
+    optimize(s.buf, root);
+    compact(s.buf, root, out);
+    free(s.buf);
+    if (error) *error = 0;
+    return out;
+}
+
+
+void te_free(te_expr *n) {
+    free(n);
 }
 
 
@@ -724,26 +674,22 @@ double te_interp(const char *expression, int *error) {
     return ret;
 }
 
-static void pn (const te_expr *n, int depth) {
-    int i, arity;
+static void pn (const te_expr *n, int i, int depth) {
+    const te_node *nd = &n->nodes[i];
+    int k;
     printf("%*s", depth, "");
 
-    switch(TYPE_MASK(n->type)) {
-    case TE_CONSTANT: printf("%f\n", n->value); break;
-    case TE_VARIABLE: printf("bound %p\n", n->bound); break;
-
-    case TE_FUNCTION0: case TE_FUNCTION1: case TE_FUNCTION2: case TE_FUNCTION3:
-    case TE_FUNCTION4: case TE_FUNCTION5: case TE_FUNCTION6: case TE_FUNCTION7:
-    case TE_CLOSURE0: case TE_CLOSURE1: case TE_CLOSURE2: case TE_CLOSURE3:
-    case TE_CLOSURE4: case TE_CLOSURE5: case TE_CLOSURE6: case TE_CLOSURE7:
-         arity = ARITY(n->type);
-         printf("f%d", arity);
-         for(i = 0; i < arity; i++) {
-             printf(" %p", n->parameters[i]);
+    switch(nd->op) {
+    case TE_OP_CONST: printf("%f\n", nd->value); break;
+    case TE_OP_VAR: printf("bound %p\n", (void*)nd->bound); break;
+    default:
+         printf("op%d f%d", nd->op, nd->nargs);
+         for(k = 0; k < nd->nargs; k++) {
+             printf(" %d", nd->args[k]);
          }
          printf("\n");
-         for(i = 0; i < arity; i++) {
-             pn(n->parameters[i], depth + 1);
+         for(k = 0; k < nd->nargs; k++) {
+             pn(n, nd->args[k], depth + 1);
          }
          break;
     }
@@ -751,7 +697,7 @@ static void pn (const te_expr *n, int depth) {
 
 
 void te_print(const te_expr *n) {
-    pn(n, 0);
+    pn(n, n->n - 1, 0);
 }
 
 
