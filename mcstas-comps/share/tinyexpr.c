@@ -138,52 +138,6 @@ static double gauss(double A, double sig, double x){
 }
 
 
-/* Applies operation op to the argument values x. */
-#pragma acc routine seq
-static double te_apply(int op, const double *x) {
-    switch (op) {
-        case TE_OP_NEG: return -x[0];
-        case TE_OP_ADD: return x[0] + x[1];
-        case TE_OP_SUB: return x[0] - x[1];
-        case TE_OP_MUL: return x[0] * x[1];
-        case TE_OP_DIV: return x[0] / x[1];
-        case TE_OP_POW: return pow(x[0], x[1]);
-        case TE_OP_FMOD: return fmod(x[0], x[1]);
-        case TE_OP_COMMA: return x[1];
-        case TE_OP_ABS: return fabs(x[0]);
-        case TE_OP_ACOS: return acos(x[0]);
-        case TE_OP_ASIN: return asin(x[0]);
-        case TE_OP_ATAN: return atan(x[0]);
-        case TE_OP_ATAN2: return atan2(x[0], x[1]);
-        case TE_OP_CEIL: return ceil(x[0]);
-        case TE_OP_COS: return cos(x[0]);
-        case TE_OP_COSH: return cosh(x[0]);
-        case TE_OP_E: return 2.71828182845904523536;
-        case TE_OP_EXP: return exp(x[0]);
-        case TE_OP_FAC: return fac(x[0]);
-        case TE_OP_FLOOR: return floor(x[0]);
-        case TE_OP_GAUSS: return gauss(x[0], x[1], x[2]);
-        case TE_OP_HVS: return hvs(x[0], x[1], x[2], x[3]);
-        case TE_OP_LN: return log(x[0]);
-#ifdef TE_NAT_LOG
-        case TE_OP_LOG: return log(x[0]);
-#else
-        case TE_OP_LOG: return log10(x[0]);
-#endif
-        case TE_OP_LOG10: return log10(x[0]);
-        case TE_OP_NCR: return ncr(x[0], x[1]);
-        case TE_OP_NPR: return npr(x[0], x[1]);
-        case TE_OP_PI: return 3.14159265358979323846;
-        case TE_OP_SIN: return sin(x[0]);
-        case TE_OP_SINH: return sinh(x[0]);
-        case TE_OP_SQRT: return sqrt(x[0]);
-        case TE_OP_TAN: return tan(x[0]);
-        case TE_OP_TANH: return tanh(x[0]);
-        default: return NAN;
-    }
-}
-
-
 typedef struct te_builtin {
     const char *name;
     int op;
@@ -565,42 +519,56 @@ static int list(state *s) {
 #pragma acc routine seq
 double te_eval(const te_expr *n) {
     double v[TE_MAX_OPS];
-    double x[4];
-    int i, k;
+    int i;
     if (!n || n->n < 1) return NAN;
 
     for (i = 0; i < n->n; i++) {
         const te_node *nd = &n->nodes[i];
+        const int *a = nd->args;
         switch (nd->op) {
             case TE_OP_CONST: v[i] = nd->value; break;
             case TE_OP_VAR: v[i] = *nd->bound; break;
-            default:
-                for (k = 0; k < nd->nargs; k++) x[k] = v[nd->args[k]];
-                v[i] = te_apply(nd->op, x);
-                break;
+            case TE_OP_NEG: v[i] = -v[a[0]]; break;
+            case TE_OP_ADD: v[i] = v[a[0]] + v[a[1]]; break;
+            case TE_OP_SUB: v[i] = v[a[0]] - v[a[1]]; break;
+            case TE_OP_MUL: v[i] = v[a[0]] * v[a[1]]; break;
+            case TE_OP_DIV: v[i] = v[a[0]] / v[a[1]]; break;
+            case TE_OP_POW: v[i] = pow(v[a[0]], v[a[1]]); break;
+            case TE_OP_FMOD: v[i] = fmod(v[a[0]], v[a[1]]); break;
+            case TE_OP_COMMA: v[i] = v[a[1]]; break;
+            case TE_OP_ABS: v[i] = fabs(v[a[0]]); break;
+            case TE_OP_ACOS: v[i] = acos(v[a[0]]); break;
+            case TE_OP_ASIN: v[i] = asin(v[a[0]]); break;
+            case TE_OP_ATAN: v[i] = atan(v[a[0]]); break;
+            case TE_OP_ATAN2: v[i] = atan2(v[a[0]], v[a[1]]); break;
+            case TE_OP_CEIL: v[i] = ceil(v[a[0]]); break;
+            case TE_OP_COS: v[i] = cos(v[a[0]]); break;
+            case TE_OP_COSH: v[i] = cosh(v[a[0]]); break;
+            case TE_OP_E: v[i] = 2.71828182845904523536; break;
+            case TE_OP_EXP: v[i] = exp(v[a[0]]); break;
+            case TE_OP_FAC: v[i] = fac(v[a[0]]); break;
+            case TE_OP_FLOOR: v[i] = floor(v[a[0]]); break;
+            case TE_OP_GAUSS: v[i] = gauss(v[a[0]], v[a[1]], v[a[2]]); break;
+            case TE_OP_HVS: v[i] = hvs(v[a[0]], v[a[1]], v[a[2]], v[a[3]]); break;
+            case TE_OP_LN: v[i] = log(v[a[0]]); break;
+#ifdef TE_NAT_LOG
+            case TE_OP_LOG: v[i] = log(v[a[0]]); break;
+#else
+            case TE_OP_LOG: v[i] = log10(v[a[0]]); break;
+#endif
+            case TE_OP_LOG10: v[i] = log10(v[a[0]]); break;
+            case TE_OP_NCR: v[i] = ncr(v[a[0]], v[a[1]]); break;
+            case TE_OP_NPR: v[i] = npr(v[a[0]], v[a[1]]); break;
+            case TE_OP_PI: v[i] = 3.14159265358979323846; break;
+            case TE_OP_SIN: v[i] = sin(v[a[0]]); break;
+            case TE_OP_SINH: v[i] = sinh(v[a[0]]); break;
+            case TE_OP_SQRT: v[i] = sqrt(v[a[0]]); break;
+            case TE_OP_TAN: v[i] = tan(v[a[0]]); break;
+            case TE_OP_TANH: v[i] = tanh(v[a[0]]); break;
+            default: v[i] = NAN; break;
         }
     }
     return v[n->n - 1];
-}
-
-
-/* Folds every operation whose arguments are all constants into a constant. */
-static void optimize(te_expr *e, int i) {
-    te_node *nd = &e->nodes[i];
-    double x[4];
-    int k, known = 1;
-    if (nd->op == TE_OP_CONST || nd->op == TE_OP_VAR) return;
-
-    for (k = 0; k < nd->nargs; k++) {
-        optimize(e, nd->args[k]);
-        if (e->nodes[nd->args[k]].op != TE_OP_CONST) known = 0;
-        else x[k] = e->nodes[nd->args[k]].value;
-    }
-    if (known) {
-        nd->value = te_apply(nd->op, x);
-        nd->op = TE_OP_CONST;
-        nd->nargs = 0;
-    }
 }
 
 
@@ -611,6 +579,27 @@ static int compact(const te_expr *src, int i, te_expr *dst) {
     for (k = 0; k < nd.nargs; k++) nd.args[k] = compact(src, nd.args[k], dst);
     dst->nodes[dst->n] = nd;
     return dst->n++;
+}
+
+
+/* Folds every operation of the compacted expression e whose arguments are all
+ * constants into a constant, by evaluating e up to and including that node. */
+static void optimize(te_expr *e) {
+    int i, k, known, n = e->n;
+    for (i = 0; i < n; i++) {
+        te_node *nd = &e->nodes[i];
+        if (nd->op == TE_OP_CONST || nd->op == TE_OP_VAR) continue;
+        known = 1;
+        for (k = 0; k < nd->nargs; k++)
+            if (e->nodes[nd->args[k]].op != TE_OP_CONST) known = 0;
+        if (known) {
+            e->n = i + 1;
+            nd->value = te_eval(e);
+            e->n = n;
+            nd->op = TE_OP_CONST;
+            nd->nargs = 0;
+        }
+    }
 }
 
 
@@ -648,11 +637,13 @@ te_expr *te_compile(const char *expression, const te_variable *variables, int va
         return NULL;
     }
 
-    optimize(s.buf, root);
     compact(s.buf, root, out);
-    free(s.buf);
+    optimize(out);
+    s.buf->n = 0;
+    compact(out, out->n - 1, s.buf);
+    free(out);
     if (error) *error = 0;
-    return out;
+    return s.buf;
 }
 
 
