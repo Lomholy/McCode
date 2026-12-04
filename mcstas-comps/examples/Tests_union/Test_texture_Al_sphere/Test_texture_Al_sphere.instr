@@ -79,7 +79,7 @@ DEFINE INSTRUMENT Test_texture_Al_sphere(string odf_file="Al_mtexdata_alu_ODF.tx
                                       int use_ncryst = 0,
                                       orientation_sigma=12, mosaic=60,
                                       string crystal="Al.lau", int use_powder=0, int use_strained_sample=0,
-                                      string strain_zz="2e-3*(1 + x/0.005)",
+                                      string strain_zz="2e-3+0.4*x",
                                       int lmax_user=12, lambda_min=1, 
                                       int sharp_texture=0,
                                       source_lmin=1.0, source_lmax=1.05)
