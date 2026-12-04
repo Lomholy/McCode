@@ -47,7 +47,8 @@
 *
 * use_strained_sample=1 replaces the sphere by one of the same size with an untextured
 * Texture_process (lmax_user = 0) reading crystal, strained along z by strain_zz, by default
-* 2e-3 (1 + x / 5 mm), from 0 at the left edge of the sphere to 4e-3 at its right edge.
+* 2e-3 (1 + x / 5 mm), from 0 at the left edge of the sphere to 4e-3 at its right edge, and with
+* the random strain microstrain of Lorentzian fraction microstrain_eta, by default none.
 *
 *
 * %Test: Detector: det_I=4.7666e-08
@@ -55,6 +56,8 @@
 * %Test: half_cone=1 lmax_user=-1 Detector: det_I=4.82516e-08
 * %Test: use_strained_sample=1 Detector: det_I=4.73088e-08
 * %Test: use_strained_sample=1 strain_zz="2e-3" Detector: det_I=4.78076e-08
+* %Test: use_strained_sample=1 strain_zz="0" microstrain="2e-3" Detector: det_I=4.78274e-08
+* %Test: use_strained_sample=1 strain_zz="0" microstrain="2e-3" microstrain_eta=0.5 Detector: det_I=4.80013e-08
 *
 * %Parameters
 * odf_file:   [string] Fourier coefficients of the texture, fcoef_fn of Texture_process
@@ -63,6 +66,8 @@
 * use_powder: [1]    1: Powder_process reading crystal instead of Texture_process
 * use_strained_sample: [1] 1: untextured, strained Texture_process instead, see above
 * strain_zz:  [string] Tiny expression of x, y, z and t for the zz component of the strain with use_strained_sample=1
+* microstrain: [string] Tiny expression of x, y, z and t for the standard deviation of the random strain with use_strained_sample=1
+* microstrain_eta: [1] Lorentzian fraction of the random strain with use_strained_sample=1
 * lmax_user:  [1]    Cut-off of the Fourier series, see Texture_process
 * mosaic:     [arcmin] Isotropic mosaic of Single_crystal_process (FWHM), with use_single_cryst=1
 * lambda_min: [AA]   Reflections that only scatter below this wavelength are not used
@@ -80,6 +85,7 @@ DEFINE INSTRUMENT Test_texture_Al_sphere(string odf_file="Al_mtexdata_alu_ODF.tx
                                       orientation_sigma=12, mosaic=60,
                                       string crystal="Al.lau", int use_powder=0, int use_strained_sample=0,
                                       string strain_zz="2e-3+0.4*x",
+                                      string microstrain="0", microstrain_eta=0,
                                       int lmax_user=12, lambda_min=1, 
                                       int sharp_texture=0,
                                       source_lmin=1.0, source_lmax=1.05)
@@ -168,7 +174,7 @@ COMPONENT texture_mat = Union_make_material(
 COMPONENT strained = Texture_process(
     crystal_fn = crystal, barns = 0,
     fcoef_fn = odf_file, lmax_user = 0, lambda_min = lambda_min,
-    strain_zz = strain_zz
+    strain_zz = strain_zz, microstrain = microstrain, microstrain_eta = microstrain_eta
 ) AT (0, 0, 0) RELATIVE arm_sample
 
 COMPONENT strained_mat = Union_make_material(

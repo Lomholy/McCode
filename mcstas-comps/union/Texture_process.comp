@@ -74,6 +74,13 @@
 * O(strain); the cell volume is multiplied by 1 + trace (strain). The scattered wavevector is sampled
 * on the cone of the strain along ki^, and its scattering angle is then moved to that of the strain
 * along its own n, at the same azimuth around ki.
+* microstrain gives the standard deviation of a random strain (Delta d/d), drawn once for each
+* scattering event and added to n^T strain n, as a tiny expression of x, y, z and t evaluated where
+* the strain is. It broadens the scattered cones without shifting them; the attenuation and the
+* Bragg edges are unchanged. With probability microstrain_eta the draw is Lorentzian, otherwise
+* Gaussian, with the same FWHM, 2 sqrt (2 ln 2) microstrain: a mixture of the two (pseudo-Voigt).
+* Draws that would move the reflection past its Bragg edge (backscattering) are drawn again from
+* the same profile.
 *
 * Algorithm:
 * Described elsewhere, see e.g. <a href="https://doi.org/10.3233/JNR-190117">https://doi.org/10.3233/JNR-190117</a>
@@ -111,7 +118,9 @@
 * strain_xy:         [string] Tiny expression for the xy component of the strain tensor (tensor, not engineering, shear strain)
 * strain_xz:         [string] Tiny expression for the xz component of the strain tensor
 * strain_yz:         [string] Tiny expression for the yz component of the strain tensor
-* strain_sampling_points: [1] Segments of each path through the geometry with constant strain, when a strain expression uses x, y, z or t
+* strain_sampling_points: [1] Segments of each path through the geometry with constant strain, when a strain or microstrain expression uses x, y, z or t
+* microstrain:       [string] Tiny expression of x, y, z and t for the standard deviation of the random strain of each scattering event, "" for none
+* microstrain_eta:   [1]      Lorentzian fraction of the random strain, 0 (Gaussian) to 1 (Lorentzian)
 * init:              [string]    Deprecated and unused. Accepted so that instruments written for McStas/McXtrace 3.8.7 and earlier, which name the Union_init component here, still compile.
 *
 * %L
@@ -130,7 +139,8 @@ SETTING PARAMETERS(string crystal_fn=0, string fcoef_fn=0, int lmax_user=-1, int
             int sharp_texture = 0,
             string strain_xx = "", string strain_yy = "", string strain_zz = "",
             string strain_xy = "", string strain_xz = "", string strain_yz = "",
-            int strain_sampling_points = 20, string init="")
+            int strain_sampling_points = 20, string microstrain = "", microstrain_eta = 0,
+            string init="")
 
 
 DEPENDENCY "@NCRYSTALFLAGS@"
@@ -251,8 +261,12 @@ SHARE
     // strain tensor components xx, yy, zz, xy, xz, yz in the frame of the component
     te_expr* strain_expr[6]; // expressions of strain_point, NULL for 0
     int has_strain;          // 1 if any strain_expr is not NULL
+    te_expr* microstrain_expr;  // standard deviation of the random strain at strain_point, NULL for none
     double strain_point[4];  // x, y, z, t where the strain is evaluated
     double strain[6];        // strain at strain_point
+    double lorentzian_fraction; // microstrain_eta
+    char* comp_name;         // name of the component, for messages
+    char* microstrain_text;  // microstrain expression, for messages
   };
 
   /////////////////////////////////////////
@@ -1620,10 +1634,30 @@ SHARE
     entry->coherent_mu = coherent_XS * (texture->XS_to_mu) * pow ((2 * PI) / ki_modulus, 3) / (texture->cell_volume * (1 + strain_trace) * (1 + strain_trace));
   }
 
-  // Moves kf, of modulus |ki| on the cone of hkl, to the scattering angle of G / (1 + the strain along q^ = (ki - kf) / |ki - kf|)
-  // at the same azimuth around ki, with q^ from the previous step, in two steps
+  // Random strain of one scattering event, of standard deviation texture->microstrain_expr at strain_point, above strain_min
+  double
+  microstrainDraw (struct hkl_info_struct_texture* texture, double strain_min) {
+    double sigma = te_eval (texture->microstrain_expr);
+    double eta = texture->lorentzian_fraction;
+    double strain_random;
+
+    if (!(sigma >= 0)) {
+      fprintf (stderr, "Texture_process: %s: microstrain \"%s\" is %g at x = %g, y = %g, z = %g, t = %g, it must be at least 0\n", texture->comp_name,
+               texture->microstrain_text, sigma, texture->strain_point[0], texture->strain_point[1], texture->strain_point[2], texture->strain_point[3]);
+      exit (-1);
+    }
+    int lorentzian = eta > 0 && rand01 () < eta;
+    do {
+      // the Lorentzian of the same FWHM as the Gaussian has half width sqrt (2 ln 2) sigma
+      strain_random = lorentzian ? sqrt (2 * log (2)) * sigma * tan (PI / 2 * randpm1 ()) : sigma * randnorm ();
+    } while (strain_random <= strain_min);
+    return strain_random;
+  }
+
+  // Moves kf, of modulus |ki| on the cone of hkl, to the scattering angle of G / (1 + the strain along q^ = (ki - kf) / |ki - kf|
+  // + strain_random) at the same azimuth around ki, with q^ from the previous step, in two steps
   void
-  strainCone (double* kf, Coords ki, struct hkl_data_texture* hkl, double* strain) {
+  strainCone (double* kf, Coords ki, struct hkl_data_texture* hkl, double* strain, double strain_random) {
     double ki_modulus = coords_len (ki);
     Coords ki_unit = coords_scale (ki, 1 / ki_modulus);
     Coords kf_out = coords_set (kf[0], kf[1], kf[2]);
@@ -1635,7 +1669,7 @@ SHARE
     azimuth = coords_scale (azimuth, 1 / coords_len (azimuth));
     for (int i_step = 0; i_step < 2; i_step++) {
       Coords q = coords_sub (ki, kf_out);
-      double G = hkl->G / (1 + strainAlong (strain, coords_scale (q, 1 / coords_len (q))));
+      double G = hkl->G / (1 + strainAlong (strain, coords_scale (q, 1 / coords_len (q))) + strain_random);
       double cos_angle = fmax (1 - 0.5 * G * G / (ki_modulus * ki_modulus), -1);
       double sin_angle = sqrt (1 - cos_angle * cos_angle);
       kf_out = coords_scale (coords_add (coords_scale (ki_unit, cos_angle), coords_scale (azimuth, sin_angle)), ki_modulus);
@@ -1690,7 +1724,7 @@ SHARE
     struct hkl_data_texture* hkl_list = texture->hkl_list; // hkl list
     // cross sections of this wavevector, normally the front entry left by Texture_physics_my
     struct ki_cache_entry* cache_entry = kiEntry (k_initial, texture);
-    if (texture->has_strain) {
+    if (texture->has_strain || texture->microstrain_expr) {
       textureStrainAt (texture, _particle);
       strainEntry (cache_entry, texture);
     }
@@ -1733,11 +1767,14 @@ SHARE
     } else {
       sampleKprime_hkl (kf, ki_sampled, cache_entry->phi_tables + i_selected, hkl_list + i_selected, texture);
     }
-    if (texture->has_strain) {
+    if (texture->has_strain || texture->microstrain_expr) {
+      // past the Bragg edge, G / (1 + strain_k + strain_random) > 2 |ki|, there is no cone; at the edge q^ = ki^
+      double strain_min = hkl_list[i_selected].G / (2 * coords_len (cache_entry->ki)) - 1 - cache_entry->strain_k;
+      double strain_random = texture->microstrain_expr ? microstrainDraw (texture, strain_min) : 0;
       for (int i_axis = 0; i_axis < 3; i_axis++) {
         kf[i_axis] /= 1 + cache_entry->strain_k;
       }
-      strainCone (kf, cache_entry->ki, hkl_list + i_selected, texture->strain);
+      strainCone (kf, cache_entry->ki, hkl_list + i_selected, texture->strain, strain_random);
     }
 
 
@@ -1978,20 +2015,21 @@ INITIALIZE
   This_process.probability_for_scattering_function = &Texture_physics_my;
   This_process.scattering_function = &Texture_physics_scattering;
 
-  // strain: Union_master samples strain_sampling_points segments of each path when it depends on x, y, z or t
-  const char* strain_names[6] = { "strain_xx", "strain_yy", "strain_zz", "strain_xy", "strain_xz", "strain_yz" };
-  const char* strain_exprs[6] = { strain_xx, strain_yy, strain_zz, strain_xy, strain_xz, strain_yz };
+  // strain and microstrain: Union_master samples strain_sampling_points segments of each path when they depend on x, y, z or t
+  const char* strain_names[7] = { "strain_xx", "strain_yy", "strain_zz", "strain_xy", "strain_xz", "strain_yz", "microstrain" };
+  const char* strain_exprs[7] = { strain_xx, strain_yy, strain_zz, strain_xy, strain_xz, strain_yz, microstrain };
   const char* point_names[4] = { "x", "y", "z", "t" };
   texture.has_strain = 0;
   double* point_addresses[4] = { texture.strain_point, texture.strain_point + 1, texture.strain_point + 2, texture.strain_point + 3 };
-  for (int i_component = 0; i_component < 6; i_component++) {
-    texture.strain_expr[i_component] = NULL;
+  for (int i_component = 0; i_component < 7; i_component++) {
+    te_expr** compiled = i_component < 6 ? texture.strain_expr + i_component : &texture.microstrain_expr;
+    *compiled = NULL;
     if (!strain_exprs[i_component] || !strcmp (strain_exprs[i_component], "")) {
       continue;
     }
     int err;
-    texture.strain_expr[i_component] = te_compile_vars (strain_exprs[i_component], point_names, point_addresses, 4, -1, &err);
-    if (!texture.strain_expr[i_component]) {
+    *compiled = te_compile_vars (strain_exprs[i_component], point_names, point_addresses, 4, -1, &err);
+    if (!*compiled) {
       fprintf (stderr, "Texture_process: %s: failed to parse %s \"%s\" (tinyexpr error near character %d)\n", NAME_CURRENT_COMP, strain_names[i_component],
                strain_exprs[i_component], err);
       exit (-1);
@@ -2003,14 +2041,21 @@ INITIALIZE
         This_process.sampling_points = strain_sampling_points;
       }
     }
-    if (!uses_point && te_eval (texture.strain_expr[i_component]) == 0) {
-      te_free (texture.strain_expr[i_component]);
-      texture.strain_expr[i_component] = NULL;
+    if (!uses_point && te_eval (*compiled) == 0) {
+      te_free (*compiled);
+      *compiled = NULL;
     }
-    if (texture.strain_expr[i_component]) {
+    if (*compiled && i_component < 6) {
       texture.has_strain = 1;
     }
   }
+  if (!(microstrain_eta >= 0 && microstrain_eta <= 1)) {
+    fprintf (stderr, "Texture_process: %s: microstrain_eta must be from 0 to 1, not %g\n", NAME_CURRENT_COMP, microstrain_eta);
+    exit (-1);
+  }
+  texture.lorentzian_fraction = microstrain_eta;
+  texture.comp_name = NAME_CURRENT_COMP;
+  texture.microstrain_text = microstrain;
   if (This_process.sampling_points != -1 && strain_sampling_points < 1) {
     fprintf (stderr, "Texture_process: %s: strain_sampling_points must be at least 1, not %d\n", NAME_CURRENT_COMP, strain_sampling_points);
     exit (-1);
@@ -2098,6 +2143,7 @@ FINALLY
   for (int i_component = 0; i_component < 6; i_component++) {
     te_free (texture.strain_expr[i_component]);
   }
+  te_free (texture.microstrain_expr);
 
   union_release (NAME_CURRENT_COMP);
 %}
