@@ -119,11 +119,7 @@ INITIALIZE
   }
 
   use_texture = 1;
-<<<<<<< Updated upstream
-  if (use_single_cryst || use_powder || use_strained_sample){
-=======
-  if (use_single_cryst || use_powder || use_ncryst){
->>>>>>> Stashed changes
+  if (use_single_cryst || use_powder || use_strained_sample || use_ncryst){
     use_texture = 0;
   }
   sprintf(cfgstring, "Al_sg225.ncmat;temp=25C;dir1=@crys:1,0,0@lab:0,1,0;dir2=@crys:0,1,0@lab:0,0,1;mos=%garcmin;comp=bragg", mosaic);
