@@ -194,8 +194,15 @@ COMPONENT single_cryst_mat = Union_make_material(
     my_absorption = 0, process_string = "single_cryst"
 ) AT (0,0,0) RELATIVE arm_sample
 
-COMPONENT ncryst_mat = Union_NCrystal_material(
+
+COMPONENT ncryst_proc = NCrystal_process(
   cfg = cfgstring
+)
+AT (0,0,0) RELATIVE PREVIOUS
+
+
+COMPONENT ncryst_mat = Union_make_material(
+  my_absorption = 0, process_string = "ncryst_proc"
 )
 AT (0,0,0) RELATIVE PREVIOUS
 
