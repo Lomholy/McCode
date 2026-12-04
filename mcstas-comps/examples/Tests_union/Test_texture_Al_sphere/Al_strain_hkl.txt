@@ -1,0 +1,6 @@
+# Type II strain of Al reflections for Test_texture_Al_sphere (strain_hkl_file of Texture_process)
+# Tensor components (not engineering shear) in the frame of the component, i.e. of the sample;
+# each row sets the reflection h k l of the crystal file and all reflections with the same G.
+# h k l   e_xx     e_yy     e_zz     e_xy  e_xz  e_yz
+1 1 1    -2e-4    -2e-4     5e-4     0     0     0
+2 0 0    -5e-4    -5e-4     1.5e-3   0     0     0
