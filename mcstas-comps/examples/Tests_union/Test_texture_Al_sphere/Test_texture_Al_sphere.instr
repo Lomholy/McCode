@@ -76,6 +76,7 @@
 *******************************************************************************/
 DEFINE INSTRUMENT Test_texture_Al_sphere(string odf_file="Al_mtexdata_alu_ODF.txt",
                                       int half_cone=0, int use_single_cryst=0,
+                                      int use_ncryst = 0,
                                       orientation_sigma=12, mosaic=60,
                                       string crystal="Al.lau", int use_powder=0, int use_strained_sample=0,
                                       string strain_zz="2e-3*(1 + x/0.005)",
@@ -94,6 +95,7 @@ DECLARE
   double det_r;
   int scattered;
   int use_texture;
+  char cfgstring[256];
 %}
 
 INITIALIZE
@@ -117,9 +119,14 @@ INITIALIZE
   }
 
   use_texture = 1;
+<<<<<<< Updated upstream
   if (use_single_cryst || use_powder || use_strained_sample){
+=======
+  if (use_single_cryst || use_powder || use_ncryst){
+>>>>>>> Stashed changes
     use_texture = 0;
   }
+  sprintf(cfgstring, "Al_sg225.ncmat;temp=25C;dir1=@crys:1,0,0@lab:0,1,0;dir2=@crys:0,1,0@lab:0,0,1;mos=%garcmin;comp=bragg", mosaic);
   printf("Tex %d, sin %d, pow %d\n", use_texture, use_single_cryst, use_powder);
 %}
 
@@ -191,17 +198,31 @@ COMPONENT single_cryst_mat = Union_make_material(
     my_absorption = 0, process_string = "single_cryst"
 ) AT (0,0,0) RELATIVE arm_sample
 
+COMPONENT ncryst_mat = Union_NCrystal_material(
+  cfg = cfgstring
+)
+AT (0,0,0) RELATIVE PREVIOUS
+
+
 
 COMPONENT sample = Union_sphere(
-    radius = sample_r, priority = 1, material_string = "texture_mat", p_interact = 0.5, number_of_activations = use_texture
+    radius = sample_r, priority = 1, material_string = "texture_mat", number_of_activations = use_texture,
+    p_interact = 0.2
 ) AT (0, 0, 0) RELATIVE arm_sample
 
 COMPONENT sample_powder = Union_sphere(
-    radius = sample_r, priority = 2, material_string = "powder_mat", p_interact = 0.5, number_of_activations = use_powder
+    radius = sample_r, priority = 2, material_string = "powder_mat", number_of_activations = use_powder,
+    p_interact = 0.2
 ) AT (0, 0, 0) RELATIVE arm_sample
 
 COMPONENT sample_single = Union_sphere(
-    radius = sample_r, priority = 3, material_string = "single_cryst_mat", p_interact = 0.5, number_of_activations = use_single_cryst
+    radius = sample_r, priority = 3, material_string = "single_cryst_mat", number_of_activations = use_single_cryst,
+    p_interact = 0.2
+) AT (0, 0, 0) RELATIVE arm_sample
+
+COMPONENT sample_ncryst = Union_sphere(
+    radius = sample_r, priority = 4, material_string = "ncryst_mat", number_of_activations = use_ncryst,
+    p_interact = 0.2
 ) AT (0, 0, 0) RELATIVE arm_sample
 
 
