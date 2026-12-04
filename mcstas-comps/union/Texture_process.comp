@@ -80,6 +80,13 @@
 * Bragg edges are unchanged. With probability microstrain_eta the draw is Lorentzian, otherwise
 * Gaussian, with the same FWHM, 2 sqrt (2 ln 2) microstrain: a mixture of the two (pseudo-Voigt).
 * Draws of -0.5 or below are drawn again from the same profile.
+* strain_hkl_file adds a constant strain tensor to chosen reflections (Type II, intergranular strain):
+* a text file with the rows h k l e_xx e_yy e_zz e_xy e_xz e_yz (tensor, not engineering, shear strain),
+* in the frame of the component, and lines starting with # as comments. A row sets the strain of
+* the reflection h k l of crystal_fn, after the cut of lambda_min, and of all reflections with the
+* same G, i.e. the ODF-averaged strain of the family in the sample frame. Other reflections get none.
+* It is added to the strain of the strain_* expressions for its reflections, in the attenuation
+* through its strain along ki^, and on the cone; it does not change the cell volume.
 *
 * Algorithm:
 * Described elsewhere, see e.g. <a href="https://doi.org/10.3233/JNR-190117">https://doi.org/10.3233/JNR-190117</a>
@@ -120,6 +127,7 @@
 * strain_sampling_points: [1] Segments of each path through the geometry with constant strain, when a strain or microstrain expression uses x, y, z or t
 * microstrain:       [string] Tiny expression of x, y, z and t for the standard deviation of the random strain of each scattering event, "" for none
 * microstrain_eta:   [1]      Lorentzian fraction of the random strain, 0 (Gaussian) to 1 (Lorentzian)
+* strain_hkl_file:   [string] File of the strain tensors of reflections, see above, "" for none
 * init:              [string]    Deprecated and unused. Accepted so that instruments written for McStas/McXtrace 3.8.7 and earlier, which name the Union_init component here, still compile.
 *
 * %L
@@ -139,7 +147,7 @@ SETTING PARAMETERS(string crystal_fn=0, string fcoef_fn=0, int lmax_user=-1, int
             string strain_xx = "", string strain_yy = "", string strain_zz = "",
             string strain_xy = "", string strain_xz = "", string strain_yz = "",
             int strain_sampling_points = 20, string microstrain = "", microstrain_eta = 0,
-            string init="")
+            string strain_hkl_file = "", string init="")
 
 
 DEPENDENCY "@NCRYSTALFLAGS@"
@@ -181,7 +189,8 @@ SHARE
     struct kf_phi_table* phi_tables; // sampling table of each reflection
     double* U_ki;                    // U_l (G^, ki^) (25) of reflection i at [i * (lmax + 1) + l], for i < n_U_hkl
     int n_U_hkl;
-    double strain_k, strain_trace;   // strain along ki^ and trace of the strain of XS_ki, last_hkl and coherent_mu
+    double strain_k, strain_trace;   // strain along ki^ and trace of the strain_* expressions of XS_ki, last_hkl and coherent_mu
+    double* strain_k_hkl;            // strain along ki^ of each reflection, with its strain_hkl_file strain
   };
 
   struct odf_coefficients {
@@ -204,6 +213,7 @@ SHARE
     int multiplicity;             // Multiplicity of the line
     double F2;                    // Value of square of structure factor
     double G, G_cos_theta, G_phi; // polar coordinates of G
+    double strain[6];             // strain of strain_hkl_file, xx, yy, zz, xy, xz, yz, 0 if none
     // U_l (G^, k^) (25) = sum_m Pt_l^m (cos theta_k) (U_cos_coef cos (m phi_k) + U_sin_coef sin (m phi_k)), at [l * (lmax + 1) + m], m >= 0
     double *U_cos_coef, *U_sin_coef;
     int* U_l_has_terms; // 1 at [l] if a V term of order l is kept, 0 if U_l is zero, e.g. the orders without harmonics of the crystal symmetry
@@ -259,12 +269,14 @@ SHARE
 
     // strain tensor components xx, yy, zz, xy, xz, yz in the frame of the component, then microstrain
     te_expr* strain_expr[7]; // expressions of strain_point, NULL for 0
-    int has_strain;          // 1 if any of the first 6 strain_expr is not NULL
+    int has_strain;          // 1 if any of the first 6 strain_expr is not NULL, or with strain_hkl_file
     double strain_point[4];  // x, y, z, t where the strain is evaluated
     double strain[6];        // strain at strain_point
     double lorentzian_fraction; // microstrain_eta
     char* comp_name;         // name of the component, for messages
     char* microstrain_text;  // microstrain expression, for messages
+    int has_strain_hkl;      // 1 if strain_hkl_file is read
+    double hkl_strain_bound; // largest |u^T strain u| of the strain_hkl_file strains, for any unit vector u
   };
 
   /////////////////////////////////////////
@@ -1491,6 +1503,79 @@ SHARE
     }
   } // readFourierCoef
 
+  // Reads strain_hkl_file into the strain of the reflection h k l of each row and of all reflections with the same G
+  void
+  readStrainHkl (char* file, struct hkl_info_struct_texture* texture, char* comp_name) {
+    struct hkl_data_texture* hkl_list = texture->hkl_list;
+    int* own_line = (int*)calloc (texture->num_hkl, sizeof (int)); // line of the row of each reflection h k l, 0 if none
+    int* set_line = (int*)calloc (texture->num_hkl, sizeof (int)); // line of the row that set the strain of each reflection, 0 if none
+    FILE* stream = Open_File (file, "r", NULL);
+    char text[1024];
+    int i_line = 0;
+
+    if (!stream || (texture->num_hkl > 0 && (!own_line || !set_line))) {
+      fprintf (stderr, "Texture_process: %s: cannot read strain_hkl_file %s\n", comp_name, file);
+      exit (-1);
+    }
+    texture->hkl_strain_bound = 0;
+    while (fgets (text, sizeof (text), stream)) {
+      double row[9];
+      int n_chars = 0, i_row, i_hkl, i_same;
+      char* start = text + strspn (text, " \t\r\n");
+
+      i_line++;
+      if (*start == '\0' || *start == '#') {
+        continue;
+      }
+      int n_read = sscanf (start, "%lf %lf %lf %lf %lf %lf %lf %lf %lf %n", row, row + 1, row + 2, row + 3, row + 4, row + 5, row + 6, row + 7, row + 8, &n_chars);
+      int valid = n_read == 9 && start[n_chars] == '\0';
+      for (i_row = 0; i_row < 9 && valid; i_row++) {
+        valid = isfinite (row[i_row]) && (i_row > 2 || row[i_row] == round (row[i_row]));
+      }
+      if (!valid) {
+        fprintf (stderr, "Texture_process: %s: %s line %d: expected the 9 numbers h k l e_xx e_yy e_zz e_xy e_xz e_yz, with integer h k l\n", comp_name, file,
+                 i_line);
+        exit (-1);
+      }
+      for (i_hkl = 0; i_hkl < texture->num_hkl; i_hkl++) {
+        if (hkl_list[i_hkl].h == row[0] && hkl_list[i_hkl].k == row[1] && hkl_list[i_hkl].l == row[2]) {
+          break;
+        }
+      }
+      if (i_hkl == texture->num_hkl) {
+        fprintf (stderr, "Texture_process: %s: %s line %d: %g %g %g is not among the reflections used (see also lambda_min)\n", comp_name, file, i_line, row[0],
+                 row[1], row[2]);
+        exit (-1);
+      }
+      if (own_line[i_hkl]) {
+        fprintf (stderr, "Texture_process: %s: %s lines %d and %d: both give %g %g %g\n", comp_name, file, own_line[i_hkl], i_line, row[0], row[1], row[2]);
+        exit (-1);
+      }
+      own_line[i_hkl] = i_line;
+      for (i_same = 0; i_same < texture->num_hkl; i_same++) {
+        if (fabs (hkl_list[i_same].G - hkl_list[i_hkl].G) > 1e-9 * hkl_list[i_hkl].G) {
+          continue;
+        }
+        int differs = 0;
+        for (int i_component = 0; i_component < 6; i_component++) {
+          differs |= hkl_list[i_same].strain[i_component] != row[3 + i_component];
+        }
+        if (set_line[i_same] && differs) {
+          fprintf (stderr, "Texture_process: %s: %s lines %d and %d: different strains for reflections with the same G\n", comp_name, file, set_line[i_same],
+                   i_line);
+          exit (-1);
+        }
+        memcpy (hkl_list[i_same].strain, row + 3, sizeof (hkl_list[i_same].strain));
+        set_line[i_same] = i_line;
+      }
+      double bound = fabs (row[3]) + fabs (row[4]) + fabs (row[5]) + 2 * (fabs (row[6]) + fabs (row[7]) + fabs (row[8]));
+      texture->hkl_strain_bound = fmax (texture->hkl_strain_bound, bound);
+    }
+    fclose (stream);
+    free (own_line);
+    free (set_line);
+  }
+
   // end Input - Output
 
   // Fills texture->ki_cos_theta, ki_phi, and the work arrays of fillU, for the direction of ki
@@ -1560,11 +1645,13 @@ SHARE
       new_entry->n_U_hkl = 0;
       fillU (new_entry, i, texture);
       new_entry->last_hkl = i - 1;
-      new_entry->strain_k = new_entry->strain_trace = 0;
+      // with strain_hkl_file, strainEntry always computes the strains of a new entry
+      new_entry->strain_k = new_entry->strain_trace = texture->has_strain_hkl ? NAN : 0;
       coherent_XS = 0;
       for (i = 0; i <= new_entry->last_hkl; i++) {
         new_entry->XS_ki[i] = total_hkl_XS (hkl_list[i].G / (2 * ki_modulus), hkl_list + i, new_entry->U_ki + i * (texture->lmax + 1), texture);
         new_entry->phi_tables[i].built = 0;
+        new_entry->strain_k_hkl[i] = 0;
         coherent_XS += new_entry->XS_ki[i];
       }
 
@@ -1598,16 +1685,17 @@ SHARE
     return u.x * u.x * strain[0] + u.y * u.y * strain[1] + u.z * u.z * strain[2] + 2 * (u.x * u.y * strain[3] + u.x * u.z * strain[4] + u.y * u.z * strain[5]);
   }
 
-  // Cross sections of entry with texture->strain: G of every reflection divided by 1 + the strain along ki^, which keeps the
-  // U_l (G^, ki^) of the entry, and the cell volume multiplied by 1 + the trace of the strain
+  // Cross sections of entry with texture->strain: G of every reflection divided by 1 + the strain along ki^, with the
+  // strain_hkl_file strain of the reflection, which keeps the U_l (G^, ki^) of the entry, and the cell volume multiplied by
+  // 1 + the trace of the strain
   // ponytail: the strain along ki^ is exact at the Bragg edges (backscattering); elsewhere it differs from the strain along each G^ on the cone by O(strain)
   void
   strainEntry (struct ki_cache_entry* entry, struct hkl_info_struct_texture* texture) {
     double* strain = texture->strain;
     double ki_modulus = coords_len (entry->ki);
-    double strain_k = strainAlong (strain, coords_scale (entry->ki, 1 / ki_modulus));
+    Coords ki_unit = coords_scale (entry->ki, 1 / ki_modulus);
+    double strain_k = strainAlong (strain, ki_unit);
     double strain_trace = strain[0] + strain[1] + strain[2];
-    double k_strained = ki_modulus * (1 + strain_k);
     double coherent_XS = 0;
     struct hkl_data_texture* hkl_list = texture->hkl_list;
     int n_hkl;
@@ -1615,13 +1703,15 @@ SHARE
     if (strain_k == entry->strain_k && strain_trace == entry->strain_trace) {
       return;
     }
-    for (n_hkl = 0; n_hkl < texture->num_hkl && hkl_list[n_hkl].G <= 2 * k_strained; n_hkl++)
+    for (n_hkl = 0; n_hkl < texture->num_hkl && hkl_list[n_hkl].G <= 2 * ki_modulus * (1 + strain_k + texture->hkl_strain_bound); n_hkl++)
       ;
     if (n_hkl > entry->n_U_hkl) {
       kiDirection (entry->ki, texture);
       fillU (entry, n_hkl, texture);
     }
     for (int i_hkl = 0; i_hkl < n_hkl; i_hkl++) {
+      entry->strain_k_hkl[i_hkl] = strain_k + strainAlong (hkl_list[i_hkl].strain, ki_unit);
+      double k_strained = ki_modulus * (1 + entry->strain_k_hkl[i_hkl]);
       entry->XS_ki[i_hkl] = total_hkl_XS (hkl_list[i_hkl].G / (2 * k_strained), hkl_list + i_hkl, entry->U_ki + i_hkl * (texture->lmax + 1), texture);
       entry->phi_tables[i_hkl].built = 0;
       coherent_XS += entry->XS_ki[i_hkl];
@@ -1759,7 +1849,8 @@ SHARE
     }
 
     // sampling kprime, on the cone of G / (1 + strain along ki^), which is that of G at ki (1 + strain along ki^)
-    Coords ki_sampled = coords_scale (cache_entry->ki, 1 + cache_entry->strain_k);
+    double strain_k = cache_entry->strain_k_hkl[i_selected];
+    Coords ki_sampled = coords_scale (cache_entry->ki, 1 + strain_k);
     if (texture->use_sharp_sampling) {
       sampleKprimeSharp_hkl (kf, weight, ki_sampled, cache_entry->XS_ki[i_selected], cache_entry->phi_tables + i_selected, hkl_list + i_selected, texture);
     } else {
@@ -1767,10 +1858,14 @@ SHARE
     }
     if (texture->has_strain || texture->strain_expr[6]) {
       double strain_random = texture->strain_expr[6] ? microstrainDraw (texture) : 0;
+      double strain[6];
       for (int i_axis = 0; i_axis < 3; i_axis++) {
-        kf[i_axis] /= 1 + cache_entry->strain_k;
+        kf[i_axis] /= 1 + strain_k;
       }
-      strainCone (kf, cache_entry->ki, hkl_list + i_selected, texture->strain, strain_random);
+      for (int i_component = 0; i_component < 6; i_component++) {
+        strain[i_component] = texture->strain[i_component] + hkl_list[i_selected].strain[i_component];
+      }
+      strainCone (kf, cache_entry->ki, hkl_list + i_selected, strain, strain_random);
     }
 
 
@@ -1863,6 +1958,16 @@ INITIALIZE
     exit (-1);
   }
 
+  // Type II strain of strain_hkl_file
+  for (i = 0; i < texture.num_hkl; i++) {
+    memset (texture.hkl_list[i].strain, 0, sizeof (texture.hkl_list[i].strain));
+  }
+  texture.has_strain_hkl = strain_hkl_file && strcmp (strain_hkl_file, "");
+  texture.hkl_strain_bound = 0;
+  if (texture.has_strain_hkl) {
+    readStrainHkl (strain_hkl_file, &texture, NAME_CURRENT_COMP);
+  }
+
   // get fourier coefficients of texture
   odf = (struct odf_coefficients*)malloc (sizeof (struct odf_coefficients));
   odf->lmax = texture.lmax;
@@ -1900,7 +2005,8 @@ INITIALIZE
     cache_entry->XS_ki = (double*)calloc (texture.num_hkl, sizeof (double));
     cache_entry->U_ki = (double*)calloc (texture.num_hkl * (texture.lmax + 1), sizeof (double));
     cache_entry->phi_tables = (struct kf_phi_table*)calloc (texture.num_hkl, sizeof (struct kf_phi_table));
-    if (texture.num_hkl > 0 && (!cache_entry->XS_ki || !cache_entry->U_ki || !cache_entry->phi_tables)) {
+    cache_entry->strain_k_hkl = (double*)calloc (texture.num_hkl, sizeof (double));
+    if (texture.num_hkl > 0 && (!cache_entry->XS_ki || !cache_entry->U_ki || !cache_entry->phi_tables || !cache_entry->strain_k_hkl)) {
       fprintf (stderr, "Texture_process: Failed malloc() in INITIALIZE. Exit!\n");
       exit (-1);
     }
@@ -2044,6 +2150,9 @@ INITIALIZE
       texture.has_strain = 1;
     }
   }
+  if (texture.has_strain_hkl) {
+    texture.has_strain = 1;
+  }
   if (!(microstrain_eta >= 0 && microstrain_eta <= 1)) {
     fprintf (stderr, "Texture_process: %s: microstrain_eta must be from 0 to 1, not %g\n", NAME_CURRENT_COMP, microstrain_eta);
     exit (-1);
@@ -2125,6 +2234,7 @@ FINALLY
     free (texture.ki_cache[i_saved].phi_tables);
     free (texture.ki_cache[i_saved].XS_ki);
     free (texture.ki_cache[i_saved].U_ki);
+    free (texture.ki_cache[i_saved].strain_k_hkl);
   }
   free (texture.ki_cache);
 
