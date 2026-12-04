@@ -1293,7 +1293,7 @@ SHARE
     }
 
     // allocate hkl_data array
-    hkl_list = (struct hkl_data_texture*)malloc (n_rows * sizeof (struct hkl_data_texture));
+    hkl_list = (struct hkl_data_texture*)calloc (n_rows, sizeof (struct hkl_data_texture));
 
     // write the data to data structures
     for (i = 0; i < n_rows; i++) {
@@ -1509,17 +1509,15 @@ SHARE
   void
   readStrainHkl (char* file, struct hkl_info_struct_texture* texture, char* comp_name) {
     struct hkl_data_texture* hkl_list = texture->hkl_list;
-    int* own_line = (int*)calloc (texture->num_hkl, sizeof (int)); // line of the row of each reflection h k l, 0 if none
     int* set_line = (int*)calloc (texture->num_hkl, sizeof (int)); // line of the row that set the strain of each reflection, 0 if none
     FILE* stream = Open_File (file, "r", NULL);
     char text[1024];
     int i_line = 0;
 
-    if (!stream || (texture->num_hkl > 0 && (!own_line || !set_line))) {
+    if (!stream || (texture->num_hkl > 0 && !set_line)) {
       fprintf (stderr, "Texture_process: %s: cannot read strain_hkl_file %s\n", comp_name, file);
       exit (-1);
     }
-    texture->hkl_strain_bound = 0;
     while (fgets (text, sizeof (text), stream)) {
       double row[9];
       int n_chars = 0, i_row, i_hkl, i_same;
@@ -1545,15 +1543,10 @@ SHARE
         }
       }
       if (i_hkl == texture->num_hkl) {
-        fprintf (stderr, "Texture_process: %s: %s line %d: %g %g %g is not among the reflections used (see also lambda_min)\n", comp_name, file, i_line, row[0],
-                 row[1], row[2]);
+        fprintf (stderr, "Texture_process: %s: %s line %d: %g %g %g is not among the reflections used (see also lambda_min, or try an equivalent h k l)\n",
+                 comp_name, file, i_line, row[0], row[1], row[2]);
         exit (-1);
       }
-      if (own_line[i_hkl]) {
-        fprintf (stderr, "Texture_process: %s: %s lines %d and %d: both give %g %g %g\n", comp_name, file, own_line[i_hkl], i_line, row[0], row[1], row[2]);
-        exit (-1);
-      }
-      own_line[i_hkl] = i_line;
       for (i_same = 0; i_same < texture->num_hkl; i_same++) {
         if (fabs (hkl_list[i_same].G - hkl_list[i_hkl].G) > 1e-9 * hkl_list[i_hkl].G) {
           continue;
@@ -1574,7 +1567,6 @@ SHARE
       texture->hkl_strain_bound = fmax (texture->hkl_strain_bound, bound);
     }
     fclose (stream);
-    free (own_line);
     free (set_line);
   }
 
@@ -1963,9 +1955,6 @@ INITIALIZE
   }
 
   // Type II strain of strain_hkl_file
-  for (i = 0; i < texture.num_hkl; i++) {
-    memset (texture.hkl_list[i].strain, 0, sizeof (texture.hkl_list[i].strain));
-  }
   texture.has_strain_hkl = strain_hkl_file && strcmp (strain_hkl_file, "");
   texture.hkl_strain_bound = 0;
   if (texture.has_strain_hkl) {
