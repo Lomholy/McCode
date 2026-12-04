@@ -42,19 +42,19 @@
 * whole cone of the powder for a monochromatic beam. 
 *
 * use_powder=1 replaces the sphere by one of the same size with Powder_process reading
-* crystal, which must then be a LAZ file. With crystal = "Al.laz", q_logger of
-* lmax_user=0 agrees within the statistical error with that of use_powder=1.
+* crystal. With crystal = "Al.lau", q_logger of lmax_user=0 agrees within the
+* statistical error with that of use_powder=1.
 *
 * use_strained_sample=1 replaces the sphere by one of the same size with an untextured
 * Texture_process (lmax_user = 0) reading crystal, strained along z by strain_zz, by default
 * 2e-3 (1 + x / 5 mm), from 0 at the left edge of the sphere to 4e-3 at its right edge.
 *
 *
-* %Test: Detector: det_I=4.48783e-08
-* %Test: use_powder=1 Detector: det_I=4.49723e-08
-* %Test: half_cone=1 lmax_user=-1 Detector: det_I=4.58518e-08
-* %Test: use_strained_sample=1 Detector: det_I=3.20158e-09
-* %Test: use_strained_sample=1 strain_zz="2e-3" Detector: det_I=3.18649e-09
+* %Test: Detector: det_I=4.7666e-08
+* %Test: use_powder=1 Detector: det_I=4.79705e-08
+* %Test: half_cone=1 lmax_user=-1 Detector: det_I=4.82516e-08
+* %Test: use_strained_sample=1 Detector: det_I=4.73088e-08
+* %Test: use_strained_sample=1 strain_zz="2e-3" Detector: det_I=4.78076e-08
 *
 * %Parameters
 * odf_file:   [string] Fourier coefficients of the texture, fcoef_fn of Texture_process

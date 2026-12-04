@@ -322,6 +322,24 @@ SHARE
       list_count++;
     } /* end for */
 
+    /* adjust multiplicity if j-column + multiple d-spacing lines:
+       a run of consecutive lines with equal q, |F|^2 and j, whose length is a
+       multiple of j, lists every equivalent reflection: set j=1 on those lines */
+    for (i = 0; i < list_count;) {
+      int n = 1, k;
+      while (i + n < list_count && fabs (list[i + n].q - list[i].q) <= 0.0001 * fabs (list[i].q)
+             && fabs (list[i + n].F2 - list[i].F2) <= 0.0001 * fabs (list[i].F2) && list[i + n].j == list[i].j)
+        n++;
+      if (n > 1 && list[i].j > 1 && fmod (n, list[i].j) == 0) {
+        MPI_MASTER (printf ("PowderN: %s: Set multiplicity to 1 for lines [%i:%i]\n"
+                            "         (d-spacing %g is duplicated %i times)\n",
+                            info->compname, i, i + n - 1, 2 * PI / list[i].q, n););
+        for (k = i; k < i + n; k++)
+          list[k].j = 1;
+      }
+      i += n;
+    }
+
     Table_Free (&sTable);
 
     /* sort the list with increasing q */
