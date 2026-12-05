@@ -238,6 +238,14 @@ COMPONENT det = PSD_monitor(
   restore_neutron=1
 ) WHEN (scattered) AT (0, 0, 0.5) RELATIVE arm_sample
 
+COMPONENT det_small = PSD_monitor(
+  xwidth = 0.2,
+  yheight = 0.2,
+  nx = 50,
+  ny = 50,
+  restore_neutron=1
+) WHEN (scattered) AT (0, 0, 0.5) RELATIVE arm_sample
+
 
 COMPONENT banana = Cyl_monitor(
   nr = 1000,
