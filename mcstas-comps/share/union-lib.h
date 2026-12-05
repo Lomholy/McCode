@@ -54,7 +54,6 @@ enum process {
   MCViNE,
   SANS,
   Inhomogeneous_SANS,
-  Inhomogeneous_NCrystal,
   Template
 };
 
@@ -75,8 +74,7 @@ enum surface {
 // code generator emits after all component SHARE sections, so each switch sees
 // every process in the instrument without help from the code generator.
 // Adding a process means adding one empty default per dispatch here.
-// The scattering cases of the tabulated inhomogeneous processes (SANS, PowderN,
-// NCrystal, single crystal) also pass
+// The scattering case of Inhomogeneous_SANS also passes
 // selected_mu, a local variable of Union_master TRACE where the macro is used.
 #define UNION_CASE_PHYSICS_MY_INHOMOGENEOUS_INCOHERENT(out, ...)
 #define UNION_CASE_PHYSICS_MY_INCOHERENT(out, ...)
@@ -91,7 +89,6 @@ enum surface {
 #define UNION_CASE_PHYSICS_MY_MCVINE(out, ...)
 #define UNION_CASE_PHYSICS_MY_SANS(out, ...)
 #define UNION_CASE_PHYSICS_MY_INHOMOGENEOUS_SANS(out, ...)
-#define UNION_CASE_PHYSICS_MY_INHOMOGENEOUS_NCRYSTAL(out, ...)
 #define UNION_CASE_PHYSICS_MY_TEMPLATE(out, ...)
 
 #define UNION_CASE_PHYSICS_SCATTERING_INHOMOGENEOUS_INCOHERENT(out, ...)
@@ -107,7 +104,6 @@ enum surface {
 #define UNION_CASE_PHYSICS_SCATTERING_MCVINE(out, ...)
 #define UNION_CASE_PHYSICS_SCATTERING_SANS(out, ...)
 #define UNION_CASE_PHYSICS_SCATTERING_INHOMOGENEOUS_SANS(out, ...)
-#define UNION_CASE_PHYSICS_SCATTERING_INHOMOGENEOUS_NCRYSTAL(out, ...)
 #define UNION_CASE_PHYSICS_SCATTERING_TEMPLATE(out, ...)
 
 #define UNION_CASE_PHYSICS_SURFACE_MIRROR(out, ...)
@@ -127,7 +123,6 @@ enum surface {
   UNION_CASE_PHYSICS_MY_MCVINE(out, __VA_ARGS__) \
   UNION_CASE_PHYSICS_MY_SANS(out, __VA_ARGS__) \
   UNION_CASE_PHYSICS_MY_INHOMOGENEOUS_SANS(out, __VA_ARGS__) \
-  UNION_CASE_PHYSICS_MY_INHOMOGENEOUS_NCRYSTAL(out, __VA_ARGS__) \
   UNION_CASE_PHYSICS_MY_TEMPLATE(out, __VA_ARGS__)
 
 #define UNION_CASES_PHYSICS_SCATTERING(out, ...) \
@@ -144,7 +139,6 @@ enum surface {
   UNION_CASE_PHYSICS_SCATTERING_MCVINE(out, __VA_ARGS__) \
   UNION_CASE_PHYSICS_SCATTERING_SANS(out, __VA_ARGS__) \
   UNION_CASE_PHYSICS_SCATTERING_INHOMOGENEOUS_SANS(out, __VA_ARGS__) \
-  UNION_CASE_PHYSICS_SCATTERING_INHOMOGENEOUS_NCRYSTAL(out, __VA_ARGS__) \
   UNION_CASE_PHYSICS_SCATTERING_TEMPLATE(out, __VA_ARGS__)
 
 #define UNION_CASES_PHYSICS_SURFACE(out, ...) \
@@ -656,7 +650,6 @@ union data_transfer_union{
     struct MCViNE_physics_storage_struct *pointer_to_a_MCViNE_physics_storage_struct;
     struct SANS_physics_storage_struct *pointer_to_a_SANS_physics_storage_struct;
     struct Inhomogeneous_SANS_physics_storage_struct *pointer_to_a_Inhomogeneous_SANS_physics_storage_struct;
-    struct Inhomogeneous_NCrystal_physics_storage_struct *pointer_to_a_Inhomogeneous_NCrystal_physics_storage_struct;
     struct Template_physics_storage_struct *pointer_to_a_Template_physics_storage_struct;
     // possible to add as many structs as wanted, without increasing memory footprint.
 };
