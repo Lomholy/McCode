@@ -48,16 +48,12 @@
 * axes are used. For example, ax = 0, ay = 1, az = 0, bx = -1, by = 0, bz = 0 turns the crystal axes
 * by 90 deg about z.
 *
-* The coefficients of an orientation list, e.g. from EBSD, or of orientations drawn from
-* rotation expressions, are computed beforehand. A REFERENCE TO A PLACE THAT CAN DO THIS MUST BE ADDED HERE 
-*
 * fcoef_fn is a text file with the five columns l m n Real(Clmn) Imag(Clmn), or, with the
 * extension .bin, a binary file of the same coefficients that is about 3.5 times smaller.
 * The binary file holds only Real(Clmn) and Imag(Clmn) of each row, as two little-endian 8-byte
 * doubles, without header, in the row order of the text file: l = 0 ... lmax, and for each l
 * the second column from -l to l, and for each of those the third column from -l to l. lmax
 * follows from the file size, 16 (lmax + 1) (2 lmax + 1) (2 lmax + 3) / 3 bytes.
-* texture-coefficients.py writes it when --out ends in .bin.
 *
 * Strain:
 * strain_xx, strain_yy, strain_zz, strain_xy, strain_xz and strain_yz give the components of the

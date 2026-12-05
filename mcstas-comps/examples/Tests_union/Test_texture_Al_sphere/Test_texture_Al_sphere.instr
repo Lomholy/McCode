@@ -32,9 +32,8 @@
 * reflection. The detector thus covers the hemisphere of poles facing the source.
 *
 * The texture is read from odf_file, by default Al_mtexdata_alu_ODF.txt in the McStas data
-* folder: the Fourier coefficients of the polycrystalline aluminium EBSD map of MTEX
-* (mtexdata alu), smoothed by a Gaussian kernel of 12 deg and cut
-* at lmax = 12.
+* folder: the aluminium texture of MTEX (mtexdata alu), smoothed by a Gaussian kernel of
+* 12 deg and cut at lmax = 12.
 * lmax_user = 0 gives the untextured powder.
 *
 * use_powder=1 replaces the sphere by one of the same size with Powder_process reading
@@ -61,6 +60,8 @@
 * odf_file:   [string] Fourier coefficients of the texture, fcoef_fn of Texture_process
 * crystal:    [string] Crystal structure file of Texture_process, an NCrystal material or a LAZ file
 * use_powder: [1]    1: Powder_process reading crystal instead of Texture_process
+* use_single_cryst: [1] 1: Single_crystal_process reading crystal instead of Texture_process
+* use_ncryst: [1]    1: NCrystal_process with Al_sg225.ncmat, Bragg only, instead of Texture_process
 * use_strained_sample: [1] 1: untextured, strained Texture_process instead, see above
 * strain_zz:  [string] Tiny expression of x, y, z and t for the zz component of the strain with use_strained_sample=1
 * microstrain: [string] Tiny expression of x, y, z and t for the standard deviation of the random strain with use_strained_sample=1
@@ -80,7 +81,7 @@
 DEFINE INSTRUMENT Test_texture_Al_sphere(string odf_file="Al_mtexdata_alu_ODF.txt",
                                       int use_single_cryst=0,
                                       int use_ncryst = 0,
-                                      orientation_sigma=12, mosaic=60,
+                                      mosaic=60,
                                       string crystal="Al.lau", int use_powder=0, int use_strained_sample=0,
                                       string strain_zz="2e-3+0.4*x",
                                       string microstrain="0", microstrain_eta=0, int use_strain_hkl=0,
@@ -91,8 +92,6 @@ DEFINE INSTRUMENT Test_texture_Al_sphere(string odf_file="Al_mtexdata_alu_ODF.tx
 DECLARE
 %{
   double sample_r;
-  char* powder_file;
-  double det_r;
   int scattered;
   int use_texture;
   char cfgstring[256];
@@ -101,14 +100,12 @@ DECLARE
 INITIALIZE
 %{
   sample_r = 0.005;
-  det_r = 1;
 
   use_texture = 1;
   if (use_single_cryst || use_powder || use_strained_sample || use_ncryst){
     use_texture = 0;
   }
   sprintf(cfgstring, "Al_sg225.ncmat;temp=25C;dir1=@crys:1,0,0@lab:0,1,0;dir2=@crys:0,1,0@lab:0,0,1;mos=%garcmin;comp=bragg", mosaic);
-  printf("Tex %d, sin %d, pow %d\n", use_texture, use_single_cryst, use_powder);
 %}
 
 TRACE
