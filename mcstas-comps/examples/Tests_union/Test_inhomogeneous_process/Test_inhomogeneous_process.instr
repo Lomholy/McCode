@@ -539,9 +539,9 @@ ROTATED (0, 0, 0) RELATIVE arm_sample
 // =================== Inhomogeneous_incoherent_process steps
 // The steps of the 10 boxes of the Incoherent_process Linear setup, at their boundaries
 COMPONENT inho_hvs_proc = Inhomogeneous_incoherent_process(
-  sigma_expr = "1.503 + 80.497/9*(hvs(z,-0.004,1,0) + hvs(z,-0.003,1,0) + hvs(z,-0.002,1,0) + hvs(z,-0.001,1,0) + hvs(z,0,1,0) + hvs(z,0.001,1,0) + hvs(z,0.002,1,0) + hvs(z,0.003,1,0) + hvs(z,0.004,1,0))",
+  sigma_expr = "1.503 + 80.497/9*floor((z+0.005)*1000)",
   unit_cell_volume = 13.827,
-  number_of_sample_points = 100
+  number_of_sample_points = 10
 )
 AT (0,0,0) RELATIVE arm_sample
 
@@ -696,7 +696,7 @@ COMPONENT psd_det = PSD_monitor(
 ) AT (0, 0, 0.0151) RELATIVE arm_det
 
 COMPONENT lin_det = PSD_monitor(
-    nx = 200,
+    nx = 1000,
     ny = 1,
     filename="lin_det",
     xwidth = 0.02,
