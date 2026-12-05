@@ -690,8 +690,8 @@ COMPONENT psd_det = PSD_monitor(
     nx = 200,
     ny = 200,
     filename="post_det",
-    xwidth = 0.02,
-    yheight = 0.1,
+    xwidth = 0.04,
+    yheight = 0.04,
     restore_neutron = 1
 ) AT (0, 0, 0.0151) RELATIVE arm_det
 
