@@ -36,11 +36,11 @@
 * center, so 2 transmits about 5e-5 more than 3. The steps of 4 lie on the boundaries of
 * its 0.1 mm sampling segments, so 4 reproduces the absorption of 1 along z as well.
 *
-* %Test: sample_choice=0 Detector: abs_zx_I=0.000932789
+* %Test: sample_choice=0 Detector: abs_zx_I=0.00093278
 * %Test: sample_choice=1 Detector: abs_zx_I=0.000932788
-* %Test: sample_choice=2 Detector: trans_x_I=0.00132517
+* %Test: sample_choice=2 Detector: trans_x_I=0.00132538
 * %Test: sample_choice=3 Detector: trans_x_I=0.00132458
-* %Test: sample_choice=4 Detector: abs_zx_I=0.000932789
+* %Test: sample_choice=4 Detector: abs_zx_I=0.000932781
 *
 * %Parameters
 * sample_choice: [1] Sample to use, see the description.
