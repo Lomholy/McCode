@@ -36,11 +36,6 @@
 * center, so 2 transmits about 5e-5 more than 3. The steps of 4 lie on the boundaries of
 * its 0.1 mm sampling segments, so 4 reproduces the absorption of 1 along z as well.
 *
-* The mu_absorption_expr materials use absorption_log_per_segment=0, so each ray gives
-* abs_zx one event, as each of the 10 boxes does. With one event per segment, nearly
-* every ray reaches every z column, and the errors of abs_zx summed over x come out
-* about 1.4 times too large.
-*
 * %Test: sample_choice=0 Detector: abs_zx_I=0.00093278
 * %Test: sample_choice=1 Detector: abs_zx_I=0.000932788
 * %Test: sample_choice=2 Detector: trans_x_I=0.00132538
@@ -117,8 +112,7 @@ COMPONENT arm_sample = Arm(
 COMPONENT z_expr_mat = Union_make_material(
     absorber = 1,
     mu_absorption_expr = "10 + 10*((z + 0.0045)/0.001)",
-    absorption_sampling_points = 100,
-    absorption_log_per_segment = 0
+    absorption_sampling_points = 100
 ) AT (0, 0, 0) RELATIVE arm_sample
 
 COMPONENT z_expr_box = Union_box(
@@ -136,8 +130,7 @@ COMPONENT z_expr_box = Union_box(
 COMPONENT z_steps_mat = Union_make_material(
     absorber = 1,
     mu_absorption_expr = "10 + 10*(hvs(z,-0.004,1,0) + hvs(z,-0.003,1,0) + hvs(z,-0.002,1,0) + hvs(z,-0.001,1,0) + hvs(z,0,1,0) + hvs(z,0.001,1,0) + hvs(z,0.002,1,0) + hvs(z,0.003,1,0) + hvs(z,0.004,1,0))",
-    absorption_sampling_points = 100,
-    absorption_log_per_segment = 0
+    absorption_sampling_points = 100
 ) AT (0, 0, 0) RELATIVE arm_sample
 
 COMPONENT z_steps_box = Union_box(
@@ -298,8 +291,7 @@ COMPONENT z_box_9 = Union_box(
 COMPONENT x_expr_mat = Union_make_material(
     absorber = 1,
     mu_absorption_expr = "10 + 10*((x + 0.0135)/0.003)",
-    absorption_sampling_points = 100,
-    absorption_log_per_segment = 0
+    absorption_sampling_points = 100
 ) AT (0, 0, 0) RELATIVE arm_sample
 
 COMPONENT x_expr_box = Union_box(
