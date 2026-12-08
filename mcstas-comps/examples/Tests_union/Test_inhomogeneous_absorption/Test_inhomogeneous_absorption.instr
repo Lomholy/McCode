@@ -103,6 +103,13 @@ COMPONENT slit = Slit(
     yheight = 0.03
 ) AT (0, 0, 99.975) RELATIVE source
 
+COMPONENT norm_mon = PSD_monitor(
+  xwidth = width,
+  yheight = height
+)
+AT (0,0,0) RELATIVE PREVIOUS
+
+
 COMPONENT arm_sample = Arm(
 ) AT (0, 0, 0.025) RELATIVE slit
 
@@ -129,7 +136,7 @@ COMPONENT z_expr_box = Union_box(
 
 COMPONENT z_steps_mat = Union_make_material(
     absorber = 1,
-    mu_absorption_expr = "10 + 10*(hvs(z,-0.004,1,0) + hvs(z,-0.003,1,0) + hvs(z,-0.002,1,0) + hvs(z,-0.001,1,0) + hvs(z,0,1,0) + hvs(z,0.001,1,0) + hvs(z,0.002,1,0) + hvs(z,0.003,1,0) + hvs(z,0.004,1,0))",
+    mu_absorption_expr = "10 + 10*floor((z*1000 + 5))",
     absorption_sampling_points = 100
 ) AT (0, 0, 0) RELATIVE arm_sample
 
@@ -290,7 +297,7 @@ COMPONENT z_box_9 = Union_box(
 
 COMPONENT x_expr_mat = Union_make_material(
     absorber = 1,
-    mu_absorption_expr = "10 + 10*((x + 0.0135)/0.003)",
+    mu_absorption_expr = "10 + 10*floor((x + 0.015)/0.003)",
     absorption_sampling_points = 100
 ) AT (0, 0, 0) RELATIVE arm_sample
 
