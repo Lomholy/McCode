@@ -257,7 +257,7 @@ COMPONENT spheres_mat = Union_make_material(
 ) AT (0, 0, 0) RELATIVE arm_sample
 
 COMPONENT spheres_cyl = Union_cylinder(
-    radius = cyl_r, yheight = cyl_h, priority = 1, material_string = "spheres_mat", p_interact = 0.3,
+    radius = cyl_r, yheight = cyl_h, priority = 1, material_string = "spheres_mat", p_interact = 0.5,
     target_x = 0, target_y = 0, target_z = det_dist, focus_xw = 1, focus_xh = 1,
     number_of_activations = union_cyl_spheres
 ) AT (0, 0, 0) RELATIVE arm_sample
@@ -272,7 +272,7 @@ COMPONENT ellipsoid_mat = Union_make_material(
 ) AT (0, 0, 0) RELATIVE arm_sample
 
 COMPONENT ellipsoid_cyl = Union_cylinder(
-    radius = cyl_r, yheight = cyl_h, priority = 2, material_string = "ellipsoid_mat", p_interact = 0.3,
+    radius = cyl_r, yheight = cyl_h, priority = 2, material_string = "ellipsoid_mat", p_interact = 0.5,
     target_x = 0, target_y = 0, target_z = det_dist, focus_xw = 1, focus_xh = 1,
     number_of_activations = union_cyl_ellipsoid
 ) AT (0, 0, 0) RELATIVE arm_sample
@@ -437,7 +437,7 @@ COMPONENT psd_det = PSD_monitor(
     xwidth = 1,
     yheight = 1,
     restore_neutron = 1
-) WHEN (scattered >= 1)
+) WHEN (scattered == 1)
 AT (0, 0, det_dist) RELATIVE arm_sample
 
 COMPONENT q_det = Monitor_nD(
@@ -448,7 +448,7 @@ COMPONENT q_det = Monitor_nD(
     username1 = "|q| [AA^-1]",
     filename = "q_det",
     restore_neutron = 1
-) WHEN (scattered >= 1)
+) WHEN (scattered == 1)
 AT (0, 0, det_dist) RELATIVE arm_sample
 
 END
