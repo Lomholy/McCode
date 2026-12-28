@@ -4,7 +4,8 @@
 * %I
 * %INSTRUMENT_SITE: libtest
 *
-* Checks that strain-expr-lib reads the same strain tensor from a string and from a file.
+* Checks that strain-expr-lib reads the same strain tensor from a string and from a file,
+* and interpolates a grid file.
 * Exits with an error if a component of the tensor or the strain along a direction is wrong.
 *
 * %Test: Ncount=10 Detector: PSD_I=10
@@ -41,6 +42,20 @@ INITIALIZE
     failed |= fabs(strain_along(field.tensor, coords_set(0.6, 0.8, 0)) - 0.01828) > 1e-15;
     strain_free(&field);
   }
+  // the grid holds functions that are linear in each of x, y and z; (9, 0, 3) is outside, nearest to (4, 1, 3)
+  double points[2][3] = {{2, 2, 3}, {9, 0, 3}};
+  double at_points[2][6] = {{2e-3, 4e-3, 9e-3, 1.2e-3, 0, 5e-3}, {4e-3, 2e-3, 9e-3, 1.2e-3, 0, 5e-3}};
+  strain_read("strain_grid.txt", &field, "Test_lib_strain_expr_lib", "grid");
+  failed |= !field.has_strain || !field.uses_point;
+  for (int i_point = 0; i_point < 2; i_point++) {
+    particle.x = points[i_point][0];
+    particle.y = points[i_point][1];
+    particle.z = points[i_point][2];
+    strain_at(&field, &particle);
+    for (int i = 0; i < 6; i++)
+      failed |= fabs(field.tensor[i] - at_points[i_point][i]) > 1e-15;
+  }
+  strain_free(&field);
   strain_read("0;0;1e-3;0;0;0", &field, "Test_lib_strain_expr_lib", "constant");
   failed |= !field.has_strain || field.uses_point;
   strain_free(&field);

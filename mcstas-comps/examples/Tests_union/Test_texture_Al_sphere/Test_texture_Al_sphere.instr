@@ -50,12 +50,12 @@
 *
 * %Test: Detector: det_I=4.7666e-08
 * %Test: use_powder=1 Detector: det_I=4.79705e-08
-* %Test: use_powder=2 Detector: det_I=4.72475e-08
-* %Test: use_strained_sample=1 Detector: det_I=4.73088e-08
-* %Test: use_strained_sample=1 strain="0;0;2e-3;0;0;0" Detector: det_I=4.78076e-08
+* %Test: use_powder=2 Detector: det_I=4.72474e-08
+* %Test: use_strained_sample=1 Detector: det_I=4.72663e-08
+* %Test: use_strained_sample=1 strain="0;0;2e-3;0;0;0" Detector: det_I=4.7759e-08
 * %Test: use_strained_sample=1 strain="0;0;0;0;0;0" microstrain="2e-3" Detector: det_I=4.78274e-08
 * %Test: use_strained_sample=1 strain="0;0;0;0;0;0" microstrain="2e-3" microstrain_eta=0.5 Detector: det_I=4.80013e-08
-* %Test: use_strained_sample=1 use_strain_hkl=1 Detector: det_I=4.73267e-08
+* %Test: use_strained_sample=1 use_strain_hkl=1 Detector: det_I=4.72824e-08
 *
 * %Parameters
 * odf_file:   [string] Fourier coefficients of the texture, fcoef_fn of Texture_process

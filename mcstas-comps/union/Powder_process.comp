@@ -36,8 +36,9 @@
 * shear strain is 2 e_xy). Each is a tiny expression of the position x, y, z (m) relative to the
 * centre of the geometry, in the same frame, and the time t (s), e.g.
 * strain = "0; 0; 1e-3*(1 + z/0.01); 0; 0; 0". A strain without a semicolon is the name of a text
-* file with the six expressions, separated by semicolons or line breaks, and # comments.
-* When an expression uses x, y, z or t, Union_master splits each path through the geometry into
+* file, with # comments, of either the six expressions, one per line, or the strain on a grid, one
+* node x y z e_xx e_yy e_zz e_xy e_xz e_yz per line, interpolated linearly, see strain-expr-lib.h.
+* With a grid, or when an expression uses x, y, z or t, Union_master splits each path through the geometry into
 * strain_sampling_points segments and evaluates the strain once in each.
 * The strain divides q of each line by 1 + n^T strain n, with n the direction of the scattering
 * vector, so the Debye-Scherrer cones are not circular. The attenuation is correct to first order in
@@ -55,8 +56,8 @@
 * reflections:       [string]    Input file for reflections. No scattering if NULL or "" [string]
 * delta_d_d:         [0/1]       Global relative delta_d_d/d broadening when the 'w' column is not available. Use 0 if ideal.
 * Strain:            [ppm]       Global relative delta_d_d/d shift when the 'Strain' column is not available. Use 0 if ideal.
-* strain:            [string]    Strain tensor "e_xx; e_yy; e_zz; e_xy; e_xz; e_yz", tiny expressions of x, y, z and t, or the name of a file with them, "" for none
-* strain_sampling_points: [1]    Segments of each path through the geometry with constant strain, when strain uses x, y, z or t
+* strain:            [string]    Strain tensor "e_xx; e_yy; e_zz; e_xy; e_xz; e_yz", tiny expressions of x, y, z and t, or the name of a file of them or of a grid, "" for none
+* strain_sampling_points: [1]    Segments of each path through the geometry with constant strain, when strain uses x, y, z or t, or is a grid
 * format:            [no quotes] Name of the format, or list of column indexes (see Description).
 * barns:             [1]         Flag to indicate if |F|^2 from 'reflections' is in barns or fm^2 (barns=1 for laz, barns=0 for lau type files).
 * Vc:                [AA^3]      Volume of unit cell=nb atoms per cell/density of atoms.
@@ -502,16 +503,7 @@ SHARE
     }
   }
 
-  // Cross section of a line of scattering vector q_v relative to that without strain, except for the cell volume.
-  // -q2_v2 (strain_k - strain_perp) is the change of the density of grains at the Bragg condition, averaged around the cone;
-  // q2_v2 = (q_v / v)^2 = 4 sin^2 theta, and strain_perp is the mean strain perpendicular to ki
-  double
-  powder_strain_factor (double strain_k, double strain_trace, double q2_v2) {
-    double strain_perp = 0.5 * (strain_trace - strain_k);
-    return 1 + strain_k - q2_v2 * (strain_k - strain_perp);
-  }
-
-  // As powder_lines, with the strain at _particle. Returns the sum of my_s_v2 powder_strain_factor over the lines
+  // As powder_lines, with the strain at _particle. Returns their cross section sum with the strain, except for the cell volume
   double
   powder_strained_lines (struct Powder_physics_storage_struct* storage, double* k_initial, double v, _class_particle* _particle, double* strain_k,
                          double* strain_trace) {
@@ -528,7 +520,7 @@ SHARE
       return 0;
     }
     double q2_v2_mean = storage->my_s_q2_sum[(int)line_info->Nq] / (line_info->my_s_v2_sum * v * v);
-    return line_info->my_s_v2_sum * powder_strain_factor (*strain_k, *strain_trace, q2_v2_mean);
+    return line_info->my_s_v2_sum * (1 + *strain_k) * strain_cone_factor (*strain_k, *strain_trace, q2_v2_mean);
   }
 
   // Function for calculating my in a test case.
@@ -617,7 +609,7 @@ SHARE
         arg = line_info->q_v[line] / (2.0 * v);
       my_s_n = line_info->my_s_v2[line] / (v * v);
       if (has_strain)
-        my_s_n *= powder_strain_factor (strain_k, strain_trace, line_info->q_v[line] * line_info->q_v[line] / (v * v));
+        my_s_n *= (1 + strain_k) * strain_cone_factor (strain_k, strain_trace, line_info->q_v[line] * line_info->q_v[line] / (v * v));
       double sin_theta = arg; // without strain
       arg /= 1 + strain_k;
       if (fabs (arg) > 1) {
