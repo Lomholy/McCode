@@ -30,6 +30,18 @@
 *
 * There is a dedicated manual available for the Union_components
 *
+* Strain:
+* strain gives the symmetric strain tensor in the frame of the component as the six components
+* "e_xx; e_yy; e_zz; e_xy; e_xz; e_yz", expressions of x, y, z (m) and t (s), or the name of a file
+* of expressions or of a grid, see strain-expr-lib.h. It moves each reciprocal lattice vector tau to
+* tau - strain tau, which changes its length and its direction, and multiplies the cell volume by
+* 1 + trace (strain). A rotation of the lattice is not included. delta_d_d and mosaic are the widths
+* around the strained tau.
+* With a grid, or when an expression uses x, y, z or t, Union_master splits each path through the
+* geometry into strain_sampling_points segments of constant attenuation. Use enough of them that the
+* strain changes by less than delta_d_d and the mosaic (in radians) in a segment; with fewer,
+* reflections are missed and the intensity is wrong.
+*
 * Algorithm:
 * Described elsewhere
 *
@@ -54,6 +66,8 @@
 * cy: [AA or AA^-1]                                       c on y axis
 * cz: [AA or AA^-1]                                       c on z axis
 * reflections: [string]                                   File name containing structure factors of reflections. Use empty ("") or NULL for incoherent scattering only
+* strain: [string]                                        Strain tensor "e_xx; e_yy; e_zz; e_xy; e_xz; e_yz", tiny expressions of x, y, z and t, or the name of a file of them or of a grid, "" for none
+* strain_sampling_points: [1]                             Segments of each path through the geometry with constant attenuation, when strain uses x, y, z or t, or is a grid
 * order: [1]                                              Limit multiple scattering up to given order (0: all, 1: first, 2: second, ...) (Not supported in Union)
 * p_transmit: [1]                                         Monte Carlo probability for neutrons to be transmitted without any scattering. Used to improve statistics from weak reflections
 * aa: [deg]                                               Unit cell angles alpha, beta and gamma. Then uses norms of vectors a,b and c as lattice parameters
@@ -85,7 +99,8 @@ SETTING PARAMETERS(string reflections=0, delta_d_d=1e-4,
             bx = 0, by = 0, bz = 0,
             cx = 0, cy = 0, cz = 0,
 	    aa=0, bb=0, cc=0, order=0, RX=0, RY=0, RZ=0, powder=0, PG=0,
-            interact_fraction=-1, packing_factor=1, string init="")
+            interact_fraction=-1, packing_factor=1, string init="",
+            string strain="", int strain_sampling_points=20)
 
 
 SHARE
@@ -93,6 +108,7 @@ SHARE
   %include "union-lib"
 
   %include "read_table-lib"
+  %include "strain-expr-lib"
 
   #ifndef SINGLE_CRYSTAL_PROCESS_DECL
   #define SINGLE_CRYSTAL_PROCESS_DECL
@@ -155,6 +171,7 @@ SHARE
     int tau_count;                   /* Number of reflections within cutoff */
     double coh_refl, coh_xsect;      /* cross section computed with last tau_list */
     double kix, kiy, kiz;            /* last incoming neutron ki */
+    double strain[6];                /* strain of the last tau_list */
     int nb_reuses, nb_refl, nb_refl_count;
   };
 
@@ -641,12 +658,13 @@ SHARE
     input:
       L,T,count,V0: constants for all calls
       kix,kiy,kiz: may be different for each call
+      strain: tensor xx, yy, zz, xy, xz, yz, moves each tau to tau - strain tau
     this function returns:
       tau_count (return), coh_refl, coh_xsect, T (updated elements in the array up to [j])
    */
   int
-  hkl_search_union (struct hkl_data_union* L, struct tau_data_union* T, int count, double V0, double kix, double kiy, double kiz, double tau_max,
-                    double* coh_refl, double* coh_xsect) {
+  hkl_search_union (struct hkl_data_union* L, struct tau_data_union* T, int count, double V0, double kix, double kiy, double kiz, double* strain,
+                    double tau_max, double* coh_refl, double* coh_xsect) {
     double rho, rho_x, rho_y, rho_z;
     double diff;
     int i, j;
@@ -666,9 +684,13 @@ SHARE
         break;
       /* Check if this reciprocal lattice point is close enough to the
          Ewald sphere to make scattering possible. */
-      rho_x = kix - L[i].tau_x;
-      rho_y = kiy - L[i].tau_y;
-      rho_z = kiz - L[i].tau_z;
+      /* ki + strain tau: its distance to tau is that of ki to the strained tau */
+      double ksx = kix + strain[0] * L[i].tau_x + strain[3] * L[i].tau_y + strain[4] * L[i].tau_z;
+      double ksy = kiy + strain[3] * L[i].tau_x + strain[1] * L[i].tau_y + strain[5] * L[i].tau_z;
+      double ksz = kiz + strain[4] * L[i].tau_x + strain[5] * L[i].tau_y + strain[2] * L[i].tau_z;
+      rho_x = ksx - L[i].tau_x;
+      rho_y = ksy - L[i].tau_y;
+      rho_z = ksz - L[i].tau_z;
       rho = sqrt (rho_x * rho_x + rho_y * rho_y + rho_z * rho_z);
       diff = fabs (rho - ki);
 
@@ -676,10 +698,10 @@ SHARE
       if (diff <= L[i].cutoff) {
         /* Store reflection. */
         T[j].index = i;
-        /* Get ki vector in local coordinates. */
-        kx = kix * L[i].u1x + kiy * L[i].u1y + kiz * L[i].u1z;
-        ky = kix * L[i].u2x + kiy * L[i].u2y + kiz * L[i].u2z;
-        kz = kix * L[i].u3x + kiy * L[i].u3y + kiz * L[i].u3z;
+        /* Get ki + strain tau in local coordinates. */
+        kx = ksx * L[i].u1x + ksy * L[i].u1y + ksz * L[i].u1z;
+        ky = ksx * L[i].u2x + ksy * L[i].u2y + ksz * L[i].u2z;
+        kz = ksx * L[i].u3x + ksy * L[i].u3y + ksz * L[i].u3z;
         T[j].rho_x = kx - L[i].tau;
         T[j].rho_y = ky;
         T[j].rho_z = kz;
@@ -812,6 +834,7 @@ SHARE
     struct hkl_info_struct_union* hkl_info_storage; // struct containing all necessary info for SC
     double pack;                                    // packing factor
     double barns_setting;                           // Sets wether barns of fm^2 is used
+    struct strain_field strain_field;               // strain in the frame of the component
   };
 
   // Function for calculating my, the inverse penetration depth (for only this scattering process).
@@ -846,18 +869,28 @@ SHARE
       PGrotate_union (&kix, &kiy, &kiz, data_transfer.pointer_to_a_Single_crystal_physics_storage_struct->Alpha, hkl_info->csx, hkl_info->csy, hkl_info->csz);
     }
 
+    struct strain_field* field = &data_transfer.pointer_to_a_Single_crystal_physics_storage_struct->strain_field;
+    double* strain = field->tensor;
+    if (field->has_strain) {
+      strain_at (field, _particle);
+    }
+
     /* in case we use 'SPLIT' then consecutive neutrons can be identical when entering here
          and we may skip the hkl_search call */
-    if (fabs (kix - hkl_info->kix) < 1e-6 && fabs (kiy - hkl_info->kiy) < 1e-6 && fabs (kiz - hkl_info->kiz) < 1e-6) {
+    if (fabs (kix - hkl_info->kix) < 1e-6 && fabs (kiy - hkl_info->kiy) < 1e-6 && fabs (kiz - hkl_info->kiz) < 1e-6
+        && !memcmp (strain, hkl_info->strain, sizeof (hkl_info->strain))) {
       hkl_info->nb_reuses++;
     } else {
       /* Max possible tau for this ki with 5*sigma delta-d/d cutoff. */
       double tau_max = 2 * ki / (1 - 5 * hkl_info->m_delta_d_d);
+      /* the strain shortens tau by at most its Frobenius norm */
+      tau_max /= 1 - sqrt (strain[0] * strain[0] + strain[1] * strain[1] + strain[2] * strain[2]
+                           + 2 * (strain[3] * strain[3] + strain[4] * strain[4] + strain[5] * strain[5]));
       double coh_xsect = 0, coh_refl = 0;
 
       /* call hkl_search */
-      hkl_info->tau_count = hkl_search_union (hkl_info->list, hkl_info->tau_list, hkl_info->count, hkl_info->V0, kix, kiy, kiz, tau_max, &coh_refl,
-                                              &coh_xsect); /* CPU consuming */
+      hkl_info->tau_count = hkl_search_union (hkl_info->list, hkl_info->tau_list, hkl_info->count, hkl_info->V0, kix, kiy, kiz, strain, tau_max,
+                                              &coh_refl, &coh_xsect); /* CPU consuming */
 
       // This is problematic as there is no way to know if this is the first scattering in this material or not with the current structure.
       // Need to do one of the following:
@@ -872,6 +905,7 @@ SHARE
         hkl_info->kix = kix;
         hkl_info->kiy = kiy;
         hkl_info->kiz = kiz;
+        memcpy (hkl_info->strain, strain, sizeof (hkl_info->strain));
       }
 
       hkl_info->coh_refl = coh_refl;
@@ -885,7 +919,8 @@ SHARE
     /* Cross-sections are in barns = 10**-28 m**2, and unit cell volumes are
        in AA**3 = 10**-30 m**2. Hence a factor of 100 is used to convert
        scattering lengths to m**-1 */
-    double coh_xlen = hkl_info->coh_xsect / hkl_info->V0;
+    double volume_ratio = 1 + strain[0] + strain[1] + strain[2];
+    double coh_xlen = hkl_info->coh_xsect / (hkl_info->V0 * volume_ratio * volume_ratio); /* coh_xsect has another 1 / V0 */
     if (data_transfer.pointer_to_a_Single_crystal_physics_storage_struct->barns_setting) {
       coh_xlen *= 100;
     }
@@ -923,6 +958,12 @@ SHARE
 
     L = hkl_info->list;
     T = hkl_info->tau_list;
+
+    if (data_transfer.pointer_to_a_Single_crystal_physics_storage_struct->strain_field.has_strain) {
+      // tau_list is that of another point of the path: update it for the strain here
+      double my;
+      Single_crystal_physics_my (&my, k_initial, data_transfer, focus_data, _particle);
+    }
 
     // Taken from Single_crystal.comp
     if (hkl_info->coh_refl <= 0) {
@@ -1132,6 +1173,15 @@ INITIALIZE
   // This_process.non_isotropic_rot_index = -1; // Yes (powder)
   This_process.non_isotropic_rot_index = 1; // No (single crystal)
 
+  strain_read (strain, &Single_crystal_storage.strain_field, "Single_crystal_process", NAME_CURRENT_COMP);
+  if (Single_crystal_storage.strain_field.uses_point) {
+    if (strain_sampling_points < 1) {
+      fprintf (stderr, "Single_crystal_process: %s: strain_sampling_points must be at least 1, not %d\n", NAME_CURRENT_COMP, strain_sampling_points);
+      exit (-1);
+    }
+    This_process.sampling_points = strain_sampling_points;
+  }
+
   // Need to specify if this process need to use focusing in calculation of inverse penetration depth (physics_my)
   // This_process.needs_cross_section_focus = 1; // Yes
   This_process.needs_cross_section_focus = -1; // No
@@ -1163,6 +1213,7 @@ TRACE
 
 FINALLY
 %{
+  strain_free (&Single_crystal_storage.strain_field);
   union_release (NAME_CURRENT_COMP);
 %}
 

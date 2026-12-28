@@ -51,6 +51,7 @@
 * %Test: Detector: det_I=4.7666e-08
 * %Test: use_powder=1 Detector: det_I=4.79705e-08
 * %Test: use_powder=2 Detector: det_I=4.72474e-08
+* %Test: use_single_cryst=2 Detector: banana_I=4.95353e-09
 * %Test: use_strained_sample=1 Detector: det_I=4.72663e-08
 * %Test: use_strained_sample=1 strain="0;0;2e-3;0;0;0" Detector: det_I=4.7759e-08
 * %Test: use_strained_sample=1 strain="0;0;0;0;0;0" microstrain="2e-3" Detector: det_I=4.78274e-08
@@ -61,10 +62,10 @@
 * odf_file:   [string] Fourier coefficients of the texture, fcoef_fn of Texture_process
 * crystal:    [string] Crystal structure file of Texture_process, an NCrystal material or a LAZ file
 * use_powder: [1]    1: Powder_process reading crystal instead of Texture_process, 2: the same with strain
-* use_single_cryst: [1] 1: Single_crystal_process reading crystal instead of Texture_process
+* use_single_cryst: [1] 1: Single_crystal_process reading crystal instead of Texture_process, 2: the same with strain
 * use_ncryst: [1]    1: NCrystal_process with Al_sg225.ncmat, Bragg only, instead of Texture_process
 * use_strained_sample: [1] 1: untextured, strained Texture_process instead, see above
-* strain:     [string] Strain tensor with use_strained_sample=1 or use_powder=2, see Texture_process
+* strain:     [string] Strain tensor with use_strained_sample=1, use_powder=2 or use_single_cryst=2, see Texture_process
 * microstrain: [string] Tiny expression of x, y, z and t for the standard deviation of the random strain with use_strained_sample=1
 * microstrain_eta: [1] Lorentzian fraction of the random strain with use_strained_sample=1
 * use_strain_hkl: [1] 1: Type II strain of Al_strain_hkl.txt with use_strained_sample=1
@@ -169,7 +170,8 @@ COMPONENT powder_mat = Union_make_material(
 COMPONENT single_cryst = Single_crystal_process(
     reflections = crystal, barns = 0,
     mosaic = mosaic,
-    recip_cell=0
+    recip_cell=0,
+    strain = use_single_cryst == 2 ? strain : ""
 ) AT (0,0,0) RELATIVE arm_sample
 
 COMPONENT single_cryst_mat = Union_make_material(
@@ -201,7 +203,7 @@ COMPONENT sample_powder = Union_sphere(
 ) AT (0, 0, 0) RELATIVE arm_sample
 
 COMPONENT sample_single = Union_sphere(
-    radius = sample_r, priority = 3, material_string = "single_cryst_mat", number_of_activations = use_single_cryst,
+    radius = sample_r, priority = 3, material_string = "single_cryst_mat", number_of_activations = use_single_cryst ? 1 : 0,
     p_interact = 0.2
 ) AT (0, 0, 0) RELATIVE arm_sample
 
