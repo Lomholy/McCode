@@ -1,0 +1,69 @@
+/*******************************************************************************
+* Instrument: Test_lib_strain_expr_lib
+*
+* %I
+* %INSTRUMENT_SITE: libtest
+*
+* Checks that strain-expr-lib reads the same strain tensor from a string and from a file.
+* Exits with an error if a component of the tensor or the strain along a direction is wrong.
+*
+* %Test: Ncount=10 Detector: PSD_I=10
+*
+* %E
+*******************************************************************************/
+DEFINE INSTRUMENT Test_lib_strain_expr_lib(Ncount=10)
+
+DECLARE
+%{
+%include "strain-expr-lib"
+%}
+
+INITIALIZE
+%{
+  mcset_ncount(Ncount);
+  char *inputs[2] = {"1e-3*x; 2e-3*y; 3e-3*z; 4e-3*t; 0; 5e-3", "strain.txt"};
+  double expected[6] = {1e-3, 4e-3, 9e-3, 16e-3, 0, 5e-3};
+  struct strain_field field;
+  _class_particle particle;
+  int failed = 0;
+
+  particle.x = 1;
+  particle.y = 2;
+  particle.z = 3;
+  particle.t = 4;
+  for (int i_input = 0; i_input < 2; i_input++) {
+    strain_read(inputs[i_input], &field, "Test_lib_strain_expr_lib", inputs[i_input]);
+    strain_at(&field, &particle);
+    for (int i = 0; i < 6; i++)
+      failed |= fabs(field.tensor[i] - expected[i]) > 1e-15;
+    failed |= !field.has_strain || !field.uses_point || field.expr[4];
+    // u = (0.6, 0.8, 0): 0.36 e_xx + 0.64 e_yy + 2 * 0.48 e_xy
+    failed |= fabs(strain_along(field.tensor, coords_set(0.6, 0.8, 0)) - 0.01828) > 1e-15;
+    strain_free(&field);
+  }
+  strain_read("0;0;1e-3;0;0;0", &field, "Test_lib_strain_expr_lib", "constant");
+  failed |= !field.has_strain || field.uses_point;
+  strain_free(&field);
+  strain_read("", &field, "Test_lib_strain_expr_lib", "none");
+  failed |= field.has_strain;
+  if (failed) {
+    fprintf(stderr, "Test_lib_strain_expr_lib: strain check failed\n");
+    exit(-1);
+  }
+%}
+
+TRACE
+
+COMPONENT Arm = Arm()
+  AT (0,0,0) ABSOLUTE
+EXTEND %{
+  x = rand01()-0.5;
+  y = rand01()-0.5;
+  p = 1;
+  vz = 1000;
+%}
+
+COMPONENT PSD = PSD_monitor(xwidth=2.0, yheight=2.0, filename="strain_expr_lib", nx=10, ny=10)
+  AT (0,0,0) ABSOLUTE
+
+END

@@ -56,14 +56,15 @@
 * follows from the file size, 16 (lmax + 1) (2 lmax + 1) (2 lmax + 3) / 3 bytes.
 *
 * Strain:
-* strain_xx, strain_yy, strain_zz, strain_xy, strain_xz and strain_yz give the components of the
-* symmetric strain tensor (tensor components, the engineering shear strain is 2 strain_xy) in the
-* frame of the component, as tiny expressions of the position x, y, z (m) relative to the centre of
-* the geometry, in the same frame, and the time t (s), e.g. strain_zz = "1e-3*(1 + z/0.01)".
-* An expression that uses none of them is a constant strain. When an expression uses x, y, z or t,
+* strain gives the symmetric strain tensor in the frame of the component as the six components
+* "e_xx; e_yy; e_zz; e_xy; e_xz; e_yz", separated by semicolons (tensor components, the engineering
+* shear strain is 2 e_xy). Each is a tiny expression of the position x, y, z (m) relative to the
+* centre of the geometry, in the same frame, and the time t (s), e.g.
+* strain = "0; 0; 1e-3*(1 + z/0.01); 0; 0; 0". A strain without a semicolon is the name of a text
+* file with the six expressions, separated by semicolons or line breaks, and # comments.
+* An expression that uses none of x, y, z and t is a constant strain. When an expression uses x, y, z or t,
 * Union_master splits each path through the geometry into strain_sampling_points segments and
-* evaluates the strain once in each, so the strain is constant inside each segment. Empty
-* expressions give no strain.
+* evaluates the strain once in each, so the strain is constant inside each segment.
 * The strain divides G of each reflection by 1 + n^T strain n, with n the direction of the reciprocal
 * scattering vector. The attenuation uses n = ki^, the strain along the beam, which is exact at the
 * Bragg edges, where n = -ki^, and differs from the strain along the other directions of the cone by
@@ -82,7 +83,7 @@
 * in the frame of the component, and lines starting with # as comments. A row sets the strain of
 * the reflection h k l of crystal_fn, after the cut of lambda_min, and of all reflections with the
 * same G, i.e. the ODF-averaged strain of the family in the sample frame. Other reflections get none.
-* It is added to the strain of the strain_* expressions for its reflections, in the attenuation
+* It is added to the strain of the strain parameter for its reflections, in the attenuation
 * through its strain along ki^, and on the cone; it does not change the cell volume.
 *
 * Algorithm:
@@ -115,12 +116,7 @@
 * cy:                [1]      y of the direction of c
 * cz:                [1]      z of the direction of c
 * sharp_texture:     [1]      1: keep the cross sections of the last 4 wavevectors, so that the SPLIT copies of a neutron reuse them, tabulate the pole density on the Debye-Scherrer cone of each reflection for each of them, sample the azimuth of kf from the table and multiply the weight by the pole density over the tabulated one, which keeps spots of any sharpness at their width. 0: keep only the last wavevector and sample kf by rejection on the pole density, bounded by its largest value on the sphere, which can give up on cones that only cross the tails of sharp spots. Negative values of the truncated series are set to 0 in both
-* strain_xx:         [string] Tiny expression of x, y, z and t for the xx component of the strain tensor, "" for 0
-* strain_yy:         [string] Tiny expression for the yy component of the strain tensor
-* strain_zz:         [string] Tiny expression for the zz component of the strain tensor
-* strain_xy:         [string] Tiny expression for the xy component of the strain tensor (tensor, not engineering, shear strain)
-* strain_xz:         [string] Tiny expression for the xz component of the strain tensor
-* strain_yz:         [string] Tiny expression for the yz component of the strain tensor
+* strain:            [string] Strain tensor "e_xx; e_yy; e_zz; e_xy; e_xz; e_yz", tiny expressions of x, y, z and t, or the name of a file with them, "" for none
 * strain_sampling_points: [1] Segments of each path through the geometry with constant strain, when a strain or microstrain expression uses x, y, z or t
 * microstrain:       [string] Tiny expression of x, y, z and t for the standard deviation of the random strain of each scattering event, "" for none
 * microstrain_eta:   [1]      Lorentzian fraction of the random strain, 0 (Gaussian) to 1 (Lorentzian)
@@ -141,9 +137,7 @@ SETTING PARAMETERS(string crystal_fn=0, string fcoef_fn=0, int lmax_user=-1, int
             ax=0, ay=0, az=0, bx=0, by=0, bz=0, cx=0, cy=0, cz=0,
             barns = 0, interact_fraction = -1, packing_factor = 1, lambda_min = 0,
             int sharp_texture = 0,
-            string strain_xx = "", string strain_yy = "", string strain_zz = "",
-            string strain_xy = "", string strain_xz = "", string strain_yz = "",
-            int strain_sampling_points = 20, string microstrain = "", microstrain_eta = 0,
+            string strain = "", int strain_sampling_points = 20, string microstrain = "", microstrain_eta = 0,
             string strain_hkl_file = "", string init="")
 
 
@@ -151,9 +145,8 @@ DEPENDENCY "@NCRYSTALFLAGS@"
 
 SHARE
 %{
-  %include "tinyexpr.h"
-  %include "tinyexpr.c"
   %include "union-lib"
+  %include "strain-expr-lib"
 
   %include "read_table-lib"
   %include "special-functions-lib"
@@ -186,7 +179,7 @@ SHARE
     struct kf_phi_table* phi_tables; // sampling table of each reflection
     double* U_ki;                    // U_l (G^, ki^) (25) of reflection i at [i * (lmax + 1) + l], for i < n_U_hkl
     int n_U_hkl;
-    double strain_k, strain_trace;   // strain along ki^ and trace of the strain_* expressions of XS_ki, last_hkl and coherent_mu
+    double strain_k, strain_trace;   // strain along ki^ and trace of the strain parameter of XS_ki, last_hkl and coherent_mu
     double* strain_k_hkl;            // strain along ki^ of each reflection, with its strain_hkl_file strain
   };
 
@@ -264,12 +257,9 @@ SHARE
     int n_cached;
     struct ki_cache_entry* ki_cache;
 
-    // strain tensor components xx, yy, zz, xy, xz, yz in the frame of the component
-    te_expr* strain_expr[6]; // expressions of strain_point, NULL for 0
-    int has_strain;          // 1 if any strain_expr is not NULL, or with strain_hkl_file
-    te_expr* microstrain_expr;  // standard deviation of the random strain at strain_point, NULL for none
-    double strain_point[4];  // x, y, z, t where the strain is evaluated
-    double strain[6];        // strain at strain_point
+    struct strain_field strain_field; // strain in the frame of the component
+    int has_strain;          // 1 if strain is not 0, or with strain_hkl_file
+    te_expr* microstrain_expr;  // standard deviation of the random strain at strain_field.point, NULL for none
     double lorentzian_fraction; // microstrain_eta
     char* comp_name;         // name of the component, for messages
     char* microstrain_text;  // microstrain expression, for messages
@@ -1645,34 +1635,16 @@ SHARE
     return cache;
   }
 
-  // Fills texture->strain at the position and time of _particle, in the frame of the component
-  void
-  textureStrainAt (struct hkl_info_struct_texture* texture, _class_particle* _particle) {
-    texture->strain_point[0] = _particle->x;
-    texture->strain_point[1] = _particle->y;
-    texture->strain_point[2] = _particle->z;
-    texture->strain_point[3] = _particle->t;
-    for (int i_component = 0; i_component < 6; i_component++) {
-      texture->strain[i_component] = texture->strain_expr[i_component] ? te_eval (texture->strain_expr[i_component]) : 0;
-    }
-  }
-
-  // u^T strain u for the unit vector u
-  double
-  strainAlong (double* strain, Coords u) {
-    return u.x * u.x * strain[0] + u.y * u.y * strain[1] + u.z * u.z * strain[2] + 2 * (u.x * u.y * strain[3] + u.x * u.z * strain[4] + u.y * u.z * strain[5]);
-  }
-
   // Cross sections of entry with texture->strain: G of every reflection divided by 1 + the strain along ki^, with the
   // strain_hkl_file strain of the reflection, which keeps the U_l (G^, ki^) of the entry, and the cell volume multiplied by
   // 1 + the trace of the strain
   // ponytail: the strain along ki^ is exact at the Bragg edges (backscattering); elsewhere it differs from the strain along each G^ on the cone by O(strain)
   void
   strainEntry (struct ki_cache_entry* entry, struct hkl_info_struct_texture* texture) {
-    double* strain = texture->strain;
+    double* strain = texture->strain_field.tensor;
     double ki_modulus = coords_len (entry->ki);
     Coords ki_unit = coords_scale (entry->ki, 1 / ki_modulus);
-    double strain_k = strainAlong (strain, ki_unit);
+    double strain_k = strain_along (strain, ki_unit);
     double strain_trace = strain[0] + strain[1] + strain[2];
     double coherent_XS = 0;
     struct hkl_data_texture* hkl_list = texture->hkl_list;
@@ -1688,7 +1660,7 @@ SHARE
       fillU (entry, n_hkl, texture);
     }
     for (int i_hkl = 0; i_hkl < n_hkl; i_hkl++) {
-      entry->strain_k_hkl[i_hkl] = strain_k + strainAlong (hkl_list[i_hkl].strain, ki_unit);
+      entry->strain_k_hkl[i_hkl] = strain_k + strain_along (hkl_list[i_hkl].strain, ki_unit);
       double k_strained = ki_modulus * (1 + entry->strain_k_hkl[i_hkl]);
       entry->XS_ki[i_hkl] = total_hkl_XS (hkl_list[i_hkl].G / (2 * k_strained), hkl_list + i_hkl, entry->U_ki + i_hkl * (texture->lmax + 1), texture);
       entry->phi_tables[i_hkl].built = 0;
@@ -1700,7 +1672,7 @@ SHARE
     entry->coherent_mu = coherent_XS * (texture->XS_to_mu) * pow ((2 * PI) / ki_modulus, 3) / (texture->cell_volume * (1 + strain_trace) * (1 + strain_trace));
   }
 
-  // Random strain of one scattering event, of standard deviation texture->microstrain_expr at strain_point, above strain_min
+  // Random strain of one scattering event, of standard deviation texture->microstrain_expr at strain_field.point, above strain_min
   double
   microstrainDraw (struct hkl_info_struct_texture* texture, double strain_min) {
     double sigma = te_eval (texture->microstrain_expr);
@@ -1709,7 +1681,7 @@ SHARE
 
     if (!(sigma >= 0)) {
       fprintf (stderr, "Texture_process: %s: microstrain \"%s\" is %g at x = %g, y = %g, z = %g, t = %g, it must be at least 0\n", texture->comp_name,
-               texture->microstrain_text, sigma, texture->strain_point[0], texture->strain_point[1], texture->strain_point[2], texture->strain_point[3]);
+               texture->microstrain_text, sigma, texture->strain_field.point[0], texture->strain_field.point[1], texture->strain_field.point[2], texture->strain_field.point[3]);
       exit (-1);
     }
     int lorentzian = eta > 0 && rand01 () < eta;
@@ -1735,7 +1707,7 @@ SHARE
     azimuth = coords_scale (azimuth, 1 / coords_len (azimuth));
     for (int i_step = 0; i_step < 2; i_step++) {
       Coords q = coords_sub (ki, kf_out);
-      double G = hkl->G / (1 + strainAlong (strain, coords_scale (q, 1 / coords_len (q))) + strain_random);
+      double G = hkl->G / (1 + strain_along (strain, coords_scale (q, 1 / coords_len (q))) + strain_random);
       double cos_angle = fmax (1 - 0.5 * G * G / (ki_modulus * ki_modulus), -1);
       double sin_angle = sqrt (1 - cos_angle * cos_angle);
       kf_out = coords_scale (coords_add (coords_scale (ki_unit, cos_angle), coords_scale (azimuth, sin_angle)), ki_modulus);
@@ -1769,7 +1741,7 @@ SHARE
     // with SPLIT, the copies of a neutron enter with the same wavevector: kiEntry reuses its cross sections
     struct ki_cache_entry* cache_entry = kiEntry (k_initial, texture);
     if (texture->has_strain) {
-      textureStrainAt (texture, _particle);
+      strain_at (&texture->strain_field, _particle);
       strainEntry (cache_entry, texture);
     }
     *my = cache_entry->coherent_mu;
@@ -1791,7 +1763,7 @@ SHARE
     // cross sections of this wavevector, normally the front entry left by Texture_physics_my
     struct ki_cache_entry* cache_entry = kiEntry (k_initial, texture);
     if (texture->has_strain || texture->microstrain_expr) {
-      textureStrainAt (texture, _particle);
+      strain_at (&texture->strain_field, _particle);
       strainEntry (cache_entry, texture);
     }
 
@@ -1843,7 +1815,7 @@ SHARE
         kf[i_axis] /= 1 + strain_k;
       }
       for (int i_component = 0; i_component < 6; i_component++) {
-        strain[i_component] = texture->strain[i_component] + hkl_list[i_selected].strain[i_component];
+        strain[i_component] = texture->strain_field.tensor[i_component] + hkl_list[i_selected].strain[i_component];
       }
       strainCone (kf, cache_entry->ki, hkl_list + i_selected, strain, strain_random);
     }
@@ -2095,38 +2067,11 @@ INITIALIZE
   This_process.scattering_function = &Texture_physics_scattering;
 
   // strain and microstrain: Union_master samples strain_sampling_points segments of each path when they depend on x, y, z or t
-  const char* strain_names[7] = { "strain_xx", "strain_yy", "strain_zz", "strain_xy", "strain_xz", "strain_yz", "microstrain" };
-  const char* strain_exprs[7] = { strain_xx, strain_yy, strain_zz, strain_xy, strain_xz, strain_yz, microstrain };
-  const char* point_names[4] = { "x", "y", "z", "t" };
-  texture.has_strain = 0;
-  double* point_addresses[4] = { texture.strain_point, texture.strain_point + 1, texture.strain_point + 2, texture.strain_point + 3 };
-  for (int i_component = 0; i_component < 7; i_component++) {
-    te_expr** compiled = i_component < 6 ? texture.strain_expr + i_component : &texture.microstrain_expr;
-    *compiled = NULL;
-    if (!strain_exprs[i_component] || !strcmp (strain_exprs[i_component], "")) {
-      continue;
-    }
-    int err;
-    *compiled = te_compile_vars (strain_exprs[i_component], point_names, point_addresses, 4, -1, &err);
-    if (!*compiled) {
-      fprintf (stderr, "Texture_process: %s: failed to parse %s \"%s\" (tinyexpr error near character %d)\n", NAME_CURRENT_COMP, strain_names[i_component],
-               strain_exprs[i_component], err);
-      exit (-1);
-    }
-    int uses_point = 0;
-    for (int i_var = 0; i_var < 4; i_var++) {
-      if (te_depends_on (strain_exprs[i_component], point_names, point_addresses, 4, i_var)) {
-        uses_point = 1;
-        This_process.sampling_points = strain_sampling_points;
-      }
-    }
-    if (!uses_point && te_eval (*compiled) == 0) {
-      te_free (*compiled);
-      *compiled = NULL;
-    }
-    if (*compiled && i_component < 6) {
-      texture.has_strain = 1;
-    }
+  strain_read (strain, &texture.strain_field, "Texture_process", NAME_CURRENT_COMP);
+  texture.has_strain = texture.strain_field.has_strain;
+  texture.microstrain_expr = microstrain && strcmp (microstrain, "") ? strain_compile (microstrain, &texture.strain_field, "Texture_process", NAME_CURRENT_COMP) : NULL;
+  if (texture.strain_field.uses_point) {
+    This_process.sampling_points = strain_sampling_points;
   }
   if (texture.has_strain_hkl) {
     texture.has_strain = 1;
@@ -2223,9 +2168,7 @@ FINALLY
   free (texture.cos_m_phi);
   free (texture.sin_m_phi);
 
-  for (int i_component = 0; i_component < 6; i_component++) {
-    te_free (texture.strain_expr[i_component]);
-  }
+  strain_free (&texture.strain_field);
   te_free (texture.microstrain_expr);
 
   union_release (NAME_CURRENT_COMP);
