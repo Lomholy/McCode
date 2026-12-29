@@ -36,6 +36,15 @@ INITIALIZE
     exit(-1);
   }
   te_free(e);
+  // values by index, without addresses
+  const char *value_names[] = {"x", "y"};
+  double values[] = {3, 5};
+  e = te_compile_vars("y - 2*x", value_names, NULL, 2, -1, &err);
+  if (!e || te_eval_values(e, values) != -1 || !isnan(te_eval(e))) {
+    fprintf(stderr, "Test_lib_tinyexpr: te_eval_values check failed\n");
+    exit(-1);
+  }
+  te_free(e);
 %}
 
 TRACE

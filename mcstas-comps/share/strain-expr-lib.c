@@ -11,21 +11,20 @@
 #ifndef STRAIN_EXPR_LIB_C
 #define STRAIN_EXPR_LIB_C
 
-// Compiles an expression of field->point, returns NULL for a constant 0
+// Compiles an expression of x, y, z, t, returns NULL for a constant 0. Evaluate it with te_eval_values
 te_expr*
 strain_compile (const char* text, struct strain_field* field, const char* component, const char* comp_name) {
   const char* names[4] = { "x", "y", "z", "t" };
-  double* addresses[4] = { field->point, field->point + 1, field->point + 2, field->point + 3 };
   int err;
   int depends = 0;
 
-  te_expr* compiled = te_compile_vars (text, names, addresses, 4, -1, &err);
+  te_expr* compiled = te_compile_vars (text, names, NULL, 4, -1, &err);
   if (!compiled) {
     fprintf (stderr, "%s: %s: failed to parse strain expression \"%s\" (tinyexpr error near character %d)\n", component, comp_name, text, err);
     exit (-1);
   }
   for (int i_var = 0; i_var < 4; i_var++) {
-    depends |= te_depends_on (text, names, addresses, 4, i_var);
+    depends |= te_depends_on (text, names, NULL, 4, i_var);
   }
   if (!depends && te_eval (compiled) == 0) {
     te_free (compiled);
@@ -233,9 +232,10 @@ strain_read (char* strain, struct strain_field* field, const char* component, co
   }
 }
 
-// Fills field->tensor with the trilinear interpolation of the grid at field->point
+// Fills tensor with the trilinear interpolation of the grid at point
+#pragma acc routine seq
 static void
-strain_interpolate (struct strain_field* field) {
+strain_interpolate (const struct strain_field* field, const double* point, double* tensor) {
   int low[3];
   double fraction[3];
 
@@ -243,7 +243,7 @@ strain_interpolate (struct strain_field* field) {
     double* axis = field->axis[i_axis];
     int i_low = 0;
     int i_high = field->n_axis[i_axis] - 1;
-    double position = fmin (fmax (field->point[i_axis], axis[0]), axis[i_high]);
+    double position = fmin (fmax (point[i_axis], axis[0]), axis[i_high]);
     while (i_high - i_low > 1) {
       int i_mid = (i_low + i_high) / 2;
       if (axis[i_mid] <= position) {
@@ -255,7 +255,9 @@ strain_interpolate (struct strain_field* field) {
     low[i_axis] = i_low;
     fraction[i_axis] = i_high > i_low ? (position - axis[i_low]) / (axis[i_high] - axis[i_low]) : 0;
   }
-  memset (field->tensor, 0, sizeof (field->tensor));
+  for (int i_component = 0; i_component < 6; i_component++) {
+    tensor[i_component] = 0;
+  }
   for (int corner = 0; corner < 8; corner++) {
     long node = 0;
     double weight = 1;
@@ -267,37 +269,37 @@ strain_interpolate (struct strain_field* field) {
     // corners of weight 0 can be outside the grid
     if (weight > 0) {
       for (int i_component = 0; i_component < 6; i_component++) {
-        field->tensor[i_component] += weight * field->grid[6 * node + i_component];
+        tensor[i_component] += weight * field->grid[6 * node + i_component];
       }
     }
   }
 }
 
-// Fills field->tensor at the position and time of _particle
+// Fills the 6 values of tensor at the position and time of _particle
+#pragma acc routine seq
 void
-strain_at (struct strain_field* field, _class_particle* _particle) {
-  field->point[0] = _particle->x;
-  field->point[1] = _particle->y;
-  field->point[2] = _particle->z;
-  field->point[3] = _particle->t;
+strain_at (const struct strain_field* field, _class_particle* _particle, double* tensor) {
+  double point[4] = { _particle->x, _particle->y, _particle->z, _particle->t };
   if (field->grid) {
-    strain_interpolate (field);
+    strain_interpolate (field, point, tensor);
     return;
   }
   for (int i_component = 0; i_component < 6; i_component++) {
-    field->tensor[i_component] = field->expr[i_component] ? te_eval (field->expr[i_component]) : 0;
+    tensor[i_component] = field->expr[i_component] ? te_eval_values (field->expr[i_component], point) : 0;
   }
 }
 
 // u^T tensor u for the unit vector u
+#pragma acc routine seq
 double
-strain_along (double* tensor, Coords u) {
+strain_along (const double* tensor, Coords u) {
   return u.x * u.x * tensor[0] + u.y * u.y * tensor[1] + u.z * u.z * tensor[2] + 2 * (u.x * u.y * tensor[3] + u.x * u.z * tensor[4] + u.y * u.z * tensor[5]);
 }
 
 // Change of the density of grains at the Bragg condition with the strain, averaged around the Debye-Scherrer cone, to first
 // order in the strain. The cross section of a reflection of scattering vector q is multiplied by it and by 1 + strain_k,
 // with strain_k the strain along ki and q2_k2 = (q / |ki|)^2 = 4 sin^2 theta
+#pragma acc routine seq
 double
 strain_cone_factor (double strain_k, double strain_trace, double q2_k2) {
   double strain_perp = 0.5 * (strain_trace - strain_k); // mean strain perpendicular to ki

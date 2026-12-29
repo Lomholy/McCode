@@ -503,15 +503,14 @@ SHARE
     }
   }
 
-  // As powder_lines, with the strain at _particle. Returns their cross section sum with the strain, except for the cell volume
+  // As powder_lines, with the strain at _particle, put in tensor. Returns their cross section sum with the strain, except for the cell volume
   double
-  powder_strained_lines (struct Powder_physics_storage_struct* storage, double* k_initial, double v, _class_particle* _particle, double* strain_k,
-                         double* strain_trace) {
+  powder_strained_lines (struct Powder_physics_storage_struct* storage, double* k_initial, double v, _class_particle* _particle, double* tensor,
+                         double* strain_k, double* strain_trace) {
     struct line_info_struct_union* line_info = storage->line_info_storage;
-    double* tensor = storage->strain_field.tensor;
     double k = v * V2K;
 
-    strain_at (&storage->strain_field, _particle);
+    strain_at (&storage->strain_field, _particle, tensor);
     *strain_k = strain_along (tensor, coords_set (k_initial[0] / k, k_initial[1] / k, k_initial[2] / k));
     *strain_trace = tensor[0] + tensor[1] + tensor[2];
     // a line scatters if q_v / (1 + strain_k) <= 2 v
@@ -541,9 +540,10 @@ SHARE
 
     struct Powder_physics_storage_struct* storage = data_transfer.pointer_to_a_Powder_physics_storage_struct;
     if (storage->strain_field.has_strain) {
+      double tensor[6];
       double strain_k;
       double strain_trace;
-      double sum = powder_strained_lines (storage, k_initial, v, _particle, &strain_k, &strain_trace);
+      double sum = powder_strained_lines (storage, k_initial, v, _particle, tensor, &strain_k, &strain_trace);
       *my = sum / (v * v * (1 + strain_trace) * (1 + strain_trace));
       return 1;
     }
@@ -583,6 +583,7 @@ SHARE
     double nx, ny, nz;
     double axis_x, axis_y, axis_z;
     double my_s_n;
+    double tensor[6];
     double strain_k = 0;
     double strain_trace = 0;
     int has_strain = storage->strain_field.has_strain;
@@ -592,7 +593,7 @@ SHARE
       double my_s_sum = line_info->my_s_v2_sum;
       if (has_strain) {
         // the last call of Powder_physics_my was for another point of the path
-        my_s_sum = powder_strained_lines (storage, k_initial, v, _particle, &strain_k, &strain_trace);
+        my_s_sum = powder_strained_lines (storage, k_initial, v, _particle, tensor, &strain_k, &strain_trace);
         if (my_s_sum <= 0)
           return 0;
       }
@@ -668,7 +669,7 @@ SHARE
         rotate (tmp_vx, tmp_vy, tmp_vz, vout_x, vout_y, vout_z, alpha0, vx, vy, vz);
         if (has_strain) {
           Coords q = coords_set (vx - tmp_vx, vy - tmp_vy, vz - tmp_vz);
-          double strain_q = strain_along (storage->strain_field.tensor, coords_scale (q, 1 / coords_len (q)));
+          double strain_q = strain_along (tensor, coords_scale (q, 1 / coords_len (q)));
           theta = asin (fmin (sin_theta / (1 + strain_q), 1));
         }
       }

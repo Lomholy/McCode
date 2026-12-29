@@ -870,15 +870,15 @@ SHARE
     }
 
     struct strain_field* field = &data_transfer.pointer_to_a_Single_crystal_physics_storage_struct->strain_field;
-    double* strain = field->tensor;
+    double strain[6] = { 0 };
     if (field->has_strain) {
-      strain_at (field, _particle);
+      strain_at (field, _particle, strain);
     }
 
     /* in case we use 'SPLIT' then consecutive neutrons can be identical when entering here
          and we may skip the hkl_search call */
     if (fabs (kix - hkl_info->kix) < 1e-6 && fabs (kiy - hkl_info->kiy) < 1e-6 && fabs (kiz - hkl_info->kiz) < 1e-6
-        && !memcmp (strain, hkl_info->strain, sizeof (hkl_info->strain))) {
+        && !memcmp (strain, hkl_info->strain, sizeof (strain))) {
       hkl_info->nb_reuses++;
     } else {
       /* Max possible tau for this ki with 5*sigma delta-d/d cutoff. */
@@ -905,7 +905,7 @@ SHARE
         hkl_info->kix = kix;
         hkl_info->kiy = kiy;
         hkl_info->kiz = kiz;
-        memcpy (hkl_info->strain, strain, sizeof (hkl_info->strain));
+        memcpy (hkl_info->strain, strain, sizeof (strain));
       }
 
       hkl_info->coh_refl = coh_refl;

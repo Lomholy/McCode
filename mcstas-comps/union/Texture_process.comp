@@ -263,7 +263,7 @@ SHARE
 
     struct strain_field strain_field; // strain in the frame of the component
     int has_strain;          // 1 if strain is not 0, or with strain_hkl_file
-    te_expr* microstrain_expr;  // standard deviation of the random strain at strain_field.point, NULL for none
+    te_expr* microstrain_expr;  // standard deviation of the random strain, of x, y, z and t, NULL for none
     double lorentzian_fraction; // microstrain_eta
     char* comp_name;         // name of the component, for messages
     char* microstrain_text;  // microstrain expression, for messages
@@ -1646,13 +1646,12 @@ SHARE
     return strain_cone_factor (strain_k, trace, (hkl->G / ki_modulus) * (hkl->G / ki_modulus));
   }
 
-  // Cross sections of entry with texture->strain: G of every reflection divided by 1 + the strain along ki^, with the
+  // Cross sections of entry with the tensor strain: G of every reflection divided by 1 + the strain along ki^, with the
   // strain_hkl_file strain of the reflection, which keeps the U_l (G^, ki^) of the entry, times hklConeFactor, and the
   // cell volume multiplied by 1 + the trace of the strain
   // ponytail: exact to first order in the strain without texture; the change of the pole density over the strained cone is neglected
   void
-  strainEntry (struct ki_cache_entry* entry, struct hkl_info_struct_texture* texture) {
-    double* strain = texture->strain_field.tensor;
+  strainEntry (struct ki_cache_entry* entry, struct hkl_info_struct_texture* texture, const double* strain) {
     double ki_modulus = coords_len (entry->ki);
     Coords ki_unit = coords_scale (entry->ki, 1 / ki_modulus);
     double strain_k = strain_along (strain, ki_unit);
@@ -1684,16 +1683,17 @@ SHARE
     entry->coherent_mu = coherent_XS * (texture->XS_to_mu) * pow ((2 * PI) / ki_modulus, 3) / (texture->cell_volume * (1 + strain_trace) * (1 + strain_trace));
   }
 
-  // Random strain of one scattering event, of standard deviation texture->microstrain_expr at strain_field.point, above strain_min
+  // Random strain of one scattering event, of standard deviation texture->microstrain_expr at _particle, above strain_min
   double
-  microstrainDraw (struct hkl_info_struct_texture* texture, double strain_min) {
-    double sigma = te_eval (texture->microstrain_expr);
+  microstrainDraw (struct hkl_info_struct_texture* texture, double strain_min, _class_particle* _particle) {
+    double point[4] = { _particle->x, _particle->y, _particle->z, _particle->t };
+    double sigma = te_eval_values (texture->microstrain_expr, point);
     double eta = texture->lorentzian_fraction;
     double strain_random;
 
     if (!(sigma >= 0)) {
       fprintf (stderr, "Texture_process: %s: microstrain \"%s\" is %g at x = %g, y = %g, z = %g, t = %g, it must be at least 0\n", texture->comp_name,
-               texture->microstrain_text, sigma, texture->strain_field.point[0], texture->strain_field.point[1], texture->strain_field.point[2], texture->strain_field.point[3]);
+               texture->microstrain_text, sigma, point[0], point[1], point[2], point[3]);
       exit (-1);
     }
     int lorentzian = eta > 0 && rand01 () < eta;
@@ -1753,8 +1753,9 @@ SHARE
     // with SPLIT, the copies of a neutron enter with the same wavevector: kiEntry reuses its cross sections
     struct ki_cache_entry* cache_entry = kiEntry (k_initial, texture);
     if (texture->has_strain) {
-      strain_at (&texture->strain_field, _particle);
-      strainEntry (cache_entry, texture);
+      double tensor[6];
+      strain_at (&texture->strain_field, _particle, tensor);
+      strainEntry (cache_entry, texture, tensor);
     }
     *my = cache_entry->coherent_mu;
 
@@ -1774,9 +1775,10 @@ SHARE
     struct hkl_data_texture* hkl_list = texture->hkl_list; // hkl list
     // cross sections of this wavevector, normally the front entry left by Texture_physics_my
     struct ki_cache_entry* cache_entry = kiEntry (k_initial, texture);
+    double tensor[6];
     if (texture->has_strain || texture->microstrain_expr) {
-      strain_at (&texture->strain_field, _particle);
-      strainEntry (cache_entry, texture);
+      strain_at (&texture->strain_field, _particle, tensor);
+      strainEntry (cache_entry, texture, tensor);
     }
 
     // This can be removed, since this component deals only with coherent scattering
@@ -1823,13 +1825,13 @@ SHARE
     if (texture->has_strain || texture->microstrain_expr) {
       // past the Bragg edge, G / (1 + strain_k + strain_random) > 2 |ki|, there is no cone; at the edge q^ = ki^
       double strain_min = hkl_list[i_selected].G / (2 * coords_len (cache_entry->ki)) - 1 - strain_k;
-      double strain_random = texture->microstrain_expr ? microstrainDraw (texture, strain_min) : 0;
+      double strain_random = texture->microstrain_expr ? microstrainDraw (texture, strain_min, _particle) : 0;
       double strain[6];
       for (int i_axis = 0; i_axis < 3; i_axis++) {
         kf[i_axis] /= 1 + strain_k;
       }
       for (int i_component = 0; i_component < 6; i_component++) {
-        strain[i_component] = texture->strain_field.tensor[i_component] + hkl_list[i_selected].strain[i_component];
+        strain[i_component] = tensor[i_component] + hkl_list[i_selected].strain[i_component];
       }
       strainCone (kf, cache_entry->ki, hkl_list + i_selected, strain, strain_random);
     }

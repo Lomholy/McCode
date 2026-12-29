@@ -27,7 +27,11 @@
 *
 * "" is no strain.
 *
-* Usage: %include "strain-expr-lib" in the SHARE section of the component.
+* Usage: %include "strain-expr-lib" in the SHARE section of the component. strain_read,
+* strain_compile and strain_free run on the CPU. strain_at, strain_along and
+* strain_cone_factor also run on a GPU: they only read the field, which all particles
+* share, and the tensor belongs to the caller. The expressions and the grid are on the
+* heap, which the GPU reaches as managed memory (-gpu=managed, the default of McStas).
 *
 *******************************************************************************/
 
@@ -42,16 +46,17 @@ struct strain_field {
   double* grid;      // strain at node [ix][iy][iz][component], NULL without a grid file
   double* axis[3];   // increasing x, y and z values of the grid
   int n_axis[3];     // number of values of each axis
-  double point[4];   // x, y, z, t bound in the expressions
-  double tensor[6];  // strain at point
   int has_strain;    // 1 if any expr is not NULL, or with a grid
   int uses_point;    // 1 with a grid, or if any expression compiled with this field depends on x, y, z or t
 };
 
 te_expr* strain_compile (const char* text, struct strain_field* field, const char* component, const char* comp_name);
 void strain_read (char* strain, struct strain_field* field, const char* component, const char* comp_name);
-void strain_at (struct strain_field* field, _class_particle* _particle);
-double strain_along (double* tensor, Coords u);
+#pragma acc routine seq
+void strain_at (const struct strain_field* field, _class_particle* _particle, double* tensor);
+#pragma acc routine seq
+double strain_along (const double* tensor, Coords u);
+#pragma acc routine seq
 double strain_cone_factor (double strain_k, double strain_trace, double q2_k2);
 void strain_free (struct strain_field* field);
 
