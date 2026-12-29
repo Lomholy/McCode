@@ -30,6 +30,22 @@
 *  defined before the master, but after the previous will be simulated here.
 *
 * There is a dedicated manual available for the Union_components*
+* Strain:
+* strain gives the symmetric strain tensor in the frame of the component as the six components
+* "e_xx; e_yy; e_zz; e_xy; e_xz; e_yz", separated by semicolons (tensor components, the engineering
+* shear strain is 2 e_xy). Each is a tiny expression of the position x, y, z (m) relative to the
+* centre of the geometry, in the same frame, and the time t (s), e.g.
+* strain = "0; 0; 1e-3*(1 + z/0.01); 0; 0; 0". A strain without a semicolon is the name of a text
+* file, with # comments, of either the six expressions, one per line, or the strain on a grid, one
+* node x y z e_xx e_yy e_zz e_xy e_xz e_yz per line, interpolated linearly, see strain-expr-lib.h.
+* With a grid, or when an expression uses x, y, z or t, Union_master splits each path through the geometry into
+* strain_sampling_points segments and evaluates the strain once in each.
+* The strain divides q of each line by 1 + n^T strain n, with n the direction of the scattering
+* vector, so the Debye-Scherrer cones are not circular. The attenuation is correct to first order in
+* the strain. The variation of the intensity around each cone, of the order of the strain, is
+* neglected. With strain, d_phi focuses in the frame of the component.
+* The strain is added to that of Strain and of the 'Strain' column, which are uniform and isotropic.
+*
 * Algorithm:
 * Described elsewhere
 *
@@ -40,6 +56,8 @@
 * reflections:       [string]    Input file for reflections. No scattering if NULL or "" [string]
 * delta_d_d:         [0/1]       Global relative delta_d_d/d broadening when the 'w' column is not available. Use 0 if ideal.
 * Strain:            [ppm]       Global relative delta_d_d/d shift when the 'Strain' column is not available. Use 0 if ideal.
+* strain:            [string]    Strain tensor "e_xx; e_yy; e_zz; e_xy; e_xz; e_yz", tiny expressions of x, y, z and t, or the name of a file of them or of a grid, "" for none
+* strain_sampling_points: [1]    Segments of each path through the geometry with constant strain, when strain uses x, y, z or t, or is a grid
 * format:            [no quotes] Name of the format, or list of column indexes (see Description).
 * barns:             [1]         Flag to indicate if |F|^2 from 'reflections' is in barns or fm^2 (barns=1 for laz, barns=0 for lau type files).
 * Vc:                [AA^3]      Volume of unit cell=nb atoms per cell/density of atoms.
@@ -60,7 +78,8 @@
 
 DEFINE COMPONENT Powder_process
 
-SETTING PARAMETERS(string reflections="NULL",packing_factor=1, Vc=0, delta_d_d=0, DW=0, nb_atoms=1, d_phi=0, density=0, weight=0, barns=1, Strain=0, interact_fraction=-1, vector format={0, 0, 0, 0, 0, 0, 0, 0, 0}, string init="")
+SETTING PARAMETERS(string reflections="NULL",packing_factor=1, Vc=0, delta_d_d=0, DW=0, nb_atoms=1, d_phi=0, density=0, weight=0, barns=1, Strain=0, interact_fraction=-1, vector format={0, 0, 0, 0, 0, 0, 0, 0, 0}, string init="",
+  string strain="", int strain_sampling_points=20)
 
 
 /* Neutron parameters: (x,y,z,vx,vy,vz,t,sx,sy,sz,p) */
@@ -73,6 +92,7 @@ SHARE
 
   /* used for reading data table from file */
   %include "read_table-lib"
+  %include "strain-expr-lib"
   /* Declare structures and functions only once in each instrument. */
   #ifndef POWDERN_DECL_UNION
   #define POWDERN_DECL_UNION
@@ -445,6 +465,8 @@ SHARE
     struct line_info_struct_union* line_info_storage;
     double my_scattering;
     double vertical_angular_limit;
+    struct strain_field strain_field; // strain in the frame of the component
+    double* my_s_q2_sum;        // element n is the sum of my_s_v2 q_v^2 over the first n lines
   };
 
   // Obsolete: Function for initializing test_physics. Done in component instead.
@@ -454,22 +476,9 @@ SHARE
     return 1;
   };
 
-  // Function for calculating my in a test case.
-  int
-  Powder_physics_my (double* my, double* k_initial, union data_transfer_union data_transfer, struct focus_data_struct* focus_data, _class_particle* _particle) {
-    //*my = data_transfer.pointer_to_a_Powder_physics_storage_struct->my_scattering;
-
-    // Should not interfer with the global variables
-    double vx = k_initial[0] * K2V;
-    double vy = k_initial[1] * K2V;
-    double vz = k_initial[2] * K2V;
-
-    // Not sure one can do this, but I do not see why not
-    struct line_info_struct_union* line_info = data_transfer.pointer_to_a_Powder_physics_storage_struct->line_info_storage;
-
-    double v = sqrt (vx * vx + vy * vy + vz * vz);
-    // printf("Velocity = %f \n",v);
-
+  // Sets the number of lines Nq that scatter at speed v and their cross section sum my_s_v2_sum
+  void
+  powder_lines (struct line_info_struct_union* line_info, double v) {
     // printf("line_info->v = %f, line_info->v_min = %f, line_info->v_max = %f, line_info->neutron_passed =
     // %f\n",line_info->v,line_info->v_min,line_info->v_max,line_info->neutron_passed);
     //  Here the maximum and minimum v is recorded, should this be for scattering events or cross section calculations?
@@ -492,7 +501,54 @@ SHARE
       line_info->nb_refl += line_info->Nq;
       line_info->nb_refl_count++;
     }
+  }
 
+  // As powder_lines, with the strain at _particle, put in tensor. Returns their cross section sum with the strain, except for the cell volume
+  double
+  powder_strained_lines (struct Powder_physics_storage_struct* storage, double* k_initial, double v, _class_particle* _particle, double* tensor,
+                         double* strain_k, double* strain_trace) {
+    struct line_info_struct_union* line_info = storage->line_info_storage;
+    double k = v * V2K;
+
+    strain_at (&storage->strain_field, _particle, tensor);
+    *strain_k = strain_along (tensor, coords_set (k_initial[0] / k, k_initial[1] / k, k_initial[2] / k));
+    *strain_trace = tensor[0] + tensor[1] + tensor[2];
+    // a line scatters if q_v / (1 + strain_k) <= 2 v
+    powder_lines (line_info, v * (1 + *strain_k));
+    if (line_info->my_s_v2_sum <= 0) {
+      return 0;
+    }
+    double q2_v2_mean = storage->my_s_q2_sum[(int)line_info->Nq] / (line_info->my_s_v2_sum * v * v);
+    return line_info->my_s_v2_sum * (1 + *strain_k) * strain_cone_factor (*strain_k, *strain_trace, q2_v2_mean);
+  }
+
+  // Function for calculating my in a test case.
+  int
+  Powder_physics_my (double* my, double* k_initial, union data_transfer_union data_transfer, struct focus_data_struct* focus_data, _class_particle* _particle) {
+    //*my = data_transfer.pointer_to_a_Powder_physics_storage_struct->my_scattering;
+
+    // Should not interfer with the global variables
+    double vx = k_initial[0] * K2V;
+    double vy = k_initial[1] * K2V;
+    double vz = k_initial[2] * K2V;
+
+    // Not sure one can do this, but I do not see why not
+    struct line_info_struct_union* line_info = data_transfer.pointer_to_a_Powder_physics_storage_struct->line_info_storage;
+
+    double v = sqrt (vx * vx + vy * vy + vz * vz);
+    // printf("Velocity = %f \n",v);
+
+    struct Powder_physics_storage_struct* storage = data_transfer.pointer_to_a_Powder_physics_storage_struct;
+    if (storage->strain_field.has_strain) {
+      double tensor[6];
+      double strain_k;
+      double strain_trace;
+      double sum = powder_strained_lines (storage, k_initial, v, _particle, tensor, &strain_k, &strain_trace);
+      *my = sum / (v * v * (1 + strain_trace) * (1 + strain_trace));
+      return 1;
+    }
+
+    powder_lines (line_info, v);
     *my = line_info->my_s_v2_sum / (v * v);
     // printf("Returned my scattering of %f \n",*my);
     // printf("compute = %d and reuse = %d \n",line_info->xs_compute,line_info->xs_reuse);
@@ -507,7 +563,8 @@ SHARE
 
     // This component need to write to its storage transfer for each event, is that possible with this structure?
     struct line_info_struct_union* line_info = data_transfer.pointer_to_a_Powder_physics_storage_struct->line_info_storage;
-    double vertical_angular_limit = data_transfer.pointer_to_a_Powder_physics_storage_struct->vertical_angular_limit;
+    struct Powder_physics_storage_struct* storage = data_transfer.pointer_to_a_Powder_physics_storage_struct;
+    double vertical_angular_limit = storage->vertical_angular_limit;
 
     // Should not interfer with the global variables
     double vx = k_initial[0] * K2V;
@@ -524,10 +581,22 @@ SHARE
     double vout_x, vout_y, vout_z;
     double tmp_vx, tmp_vy, tmp_vz;
     double nx, ny, nz;
+    double axis_x, axis_y, axis_z;
     double my_s_n;
+    double tensor[6];
+    double strain_k = 0;
+    double strain_trace = 0;
+    int has_strain = storage->strain_field.has_strain;
 
     // copy from PowderN component
     if (line_info->count > 0) {
+      double my_s_sum = line_info->my_s_v2_sum;
+      if (has_strain) {
+        // the last call of Powder_physics_my was for another point of the path
+        my_s_sum = powder_strained_lines (storage, k_initial, v, _particle, tensor, &strain_k, &strain_trace);
+        if (my_s_sum <= 0)
+          return 0;
+      }
       /* choose line */
       if (line_info->Nq > 1) {
         line = floor (line_info->Nq * rand01 ()); /* Select between Nq powder lines */
@@ -540,6 +609,10 @@ SHARE
       else
         arg = line_info->q_v[line] / (2.0 * v);
       my_s_n = line_info->my_s_v2[line] / (v * v);
+      if (has_strain)
+        my_s_n *= (1 + strain_k) * strain_cone_factor (strain_k, strain_trace, line_info->q_v[line] * line_info->q_v[line] / (v * v));
+      double sin_theta = arg; // without strain
+      arg /= 1 + strain_k;
       if (fabs (arg) > 1) {
         // printf("Powder scattering function returned 0, should not happen\n");
         return 0; /* No bragg scattering possible (was absorb)*/
@@ -585,13 +658,21 @@ SHARE
         ny = 0;
         nz = 1;
       }
-      vec_prod (tmp_vx, tmp_vy, tmp_vz, vx, vy, vz, nx, ny, nz);
+      vec_prod (axis_x, axis_y, axis_z, vx, vy, vz, nx, ny, nz);
 
-      /* v_out = rotate 'v' by 2*theta around tmp_v: Bragg angle */
-      rotate (vout_x, vout_y, vout_z, vx, vy, vz, 2 * theta, tmp_vx, tmp_vy, tmp_vz);
+      // with strain, theta follows from the strain along the scattering vector of the previous step
+      for (int i_step = 0; i_step < (has_strain ? 3 : 1); i_step++) {
+        /* v_out = rotate 'v' by 2*theta around axis: Bragg angle */
+        rotate (vout_x, vout_y, vout_z, vx, vy, vz, 2 * theta, axis_x, axis_y, axis_z);
 
-      /* tmp_v = rotate v_out by alpha0 around 'v' (Debye-Scherrer cone) */
-      rotate (tmp_vx, tmp_vy, tmp_vz, vout_x, vout_y, vout_z, alpha0, vx, vy, vz);
+        /* tmp_v = rotate v_out by alpha0 around 'v' (Debye-Scherrer cone) */
+        rotate (tmp_vx, tmp_vy, tmp_vz, vout_x, vout_y, vout_z, alpha0, vx, vy, vz);
+        if (has_strain) {
+          Coords q = coords_set (vx - tmp_vx, vy - tmp_vy, vz - tmp_vz);
+          double strain_q = strain_along (tensor, coords_scale (q, 1 / coords_len (q)));
+          theta = asin (fmin (sin_theta / (1 + strain_q), 1));
+        }
+      }
       vx = tmp_vx;
       vy = tmp_vy;
       vz = tmp_vz;
@@ -601,7 +682,7 @@ SHARE
       k_final[2] = V2K * vz;
 
       //*weight *= line_info->Nq*my_s_n; I believe my_s_n is part of the correction for sampling posistion, not to be done here
-      *weight *= line_info->Nq * my_s_n / line_info->my_s_v2_sum * v * v;
+      *weight *= line_info->Nq * my_s_n / my_s_sum * v * v;
 
       // printf("my_s_n = %f \n",my_s_n);
 
@@ -736,6 +817,11 @@ INITIALIZE
     line_info.my_s_v2 = malloc (line_info.count * sizeof (double));
     if (!line_info.q_v || !line_info.w_v || !line_info.my_s_v2)
       exit (fprintf (stderr, "PowderN: %s: ERROR allocating memory (init)\n", NAME_CURRENT_COMP));
+    Powder_storage.my_s_q2_sum = calloc (line_info.count + 1, sizeof (double));
+    if (!Powder_storage.my_s_q2_sum) {
+      fprintf (stderr, "Powder_process: %s: ERROR allocating memory (init)\n", NAME_CURRENT_COMP);
+      exit (-1);
+    }
     for (i = 0; i < line_info.count; i++) {
       line_info.my_s_v2[i] = 4 * PI * PI * PI * packing_factor * (L[i].DWfactor ? L[i].DWfactor : 1) / (line_info.V_0 * line_info.V_0 * V2K * V2K)
                              * (L[i].j * L[i].F2 / L[i].q) * line_info.XsectionFactor;
@@ -743,6 +829,7 @@ INITIALIZE
       /* Squires [3.103] */
       line_info.q_v[i] = L[i].q * K2V;
       line_info.w_v[i] = L[i].w;
+      Powder_storage.my_s_q2_sum[i + 1] = Powder_storage.my_s_q2_sum[i] + line_info.my_s_v2[i] * line_info.q_v[i] * line_info.q_v[i];
     }
   }
   if (line_info.V_0) {
@@ -766,6 +853,18 @@ INITIALIZE
   // Need to specify if this process is isotropic
   This_process.non_isotropic_rot_index = -1; // Yes (powder)
   // This_process.non_isotropic_rot_index =  1;  // No (single crystal)
+
+  strain_read (strain, &Powder_storage.strain_field, "Powder_process", NAME_CURRENT_COMP);
+  if (Powder_storage.strain_field.has_strain) {
+    This_process.non_isotropic_rot_index = 1; // wavevector and position in the frame of the strain
+  }
+  if (Powder_storage.strain_field.uses_point) {
+    if (strain_sampling_points < 1) {
+      fprintf (stderr, "Powder_process: %s: strain_sampling_points must be at least 1, not %d\n", NAME_CURRENT_COMP, strain_sampling_points);
+      exit (-1);
+    }
+    This_process.sampling_points = strain_sampling_points;
+  }
 
   // Need to specify if this process need to use focusing in calculation of inverse penetration depth (physics_my)
   // This_process.needs_cross_section_focus = 1; // Yes
@@ -801,6 +900,8 @@ FINALLY
   free (line_info.q_v);
   free (line_info.w_v);
   free (line_info.my_s_v2);
+  free (Powder_storage.my_s_q2_sum);
+  strain_free (&Powder_storage.strain_field);
   union_release (NAME_CURRENT_COMP);
 %}
 

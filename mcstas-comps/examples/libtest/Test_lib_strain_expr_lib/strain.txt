@@ -1,0 +1,8 @@
+# Expressions of Test_lib_strain_expr_lib; the comment is ignored
+1e-3*x      # e_xx
+2e-3*y
+3e-3*z
+4e-3*t
+
+0
+5e-3

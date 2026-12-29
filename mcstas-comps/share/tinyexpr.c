@@ -256,6 +256,7 @@ void next_token(state *s) {
                 if (var && var->type == TE_VARIABLE) {
                     s->type = TOK_VARIABLE;
                     s->bound = var->address;
+                    s->op = var - s->lookup;
                 } else if (fn) {
                     s->type = TOK_FUNCTION;
                     s->op = fn->op;
@@ -303,7 +304,7 @@ static int base(state *s) {
             break;
 
         case TOK_VARIABLE:
-            ret = new_node(s, TE_OP_VAR, 0, 0, 0);
+            ret = new_node(s, TE_OP_VAR, 0, s->op, 0);
             CHECK(ret);
 
             NODE(ret).bound = s->bound;
@@ -517,7 +518,7 @@ static int list(state *s) {
 
 
 #pragma acc routine seq
-double te_eval(const te_expr *n) {
+double te_eval_values(const te_expr *n, const double *values) {
     double v[TE_MAX_OPS];
     int i;
     if (!n || n->n < 1) return NAN;
@@ -527,7 +528,10 @@ double te_eval(const te_expr *n) {
         const int *a = nd->args;
         switch (nd->op) {
             case TE_OP_CONST: v[i] = nd->value; break;
-            case TE_OP_VAR: v[i] = *nd->bound; break;
+            case TE_OP_VAR:
+                if (values) v[i] = values[a[0]];
+                else v[i] = nd->bound ? *nd->bound : NAN;
+                break;
             case TE_OP_NEG: v[i] = -v[a[0]]; break;
             case TE_OP_ADD: v[i] = v[a[0]] + v[a[1]]; break;
             case TE_OP_SUB: v[i] = v[a[0]] - v[a[1]]; break;
@@ -582,6 +586,12 @@ double te_eval(const te_expr *n) {
         }
     }
     return v[n->n - 1];
+}
+
+
+#pragma acc routine seq
+double te_eval(const te_expr *n) {
+    return te_eval_values(n, NULL);
 }
 
 
@@ -723,7 +733,7 @@ te_expr *te_compile_vars(const char *expression, const char *const *names, doubl
     for (int i = 0; i < var_count; i++) {
         if (i == skip) continue;
         list[n].name = names[i];
-        list[n].address = addresses[i];
+        list[n].address = addresses ? addresses[i] : NULL;
         list[n].type = TE_VARIABLE;
         list[n].context = 0;
         n++;

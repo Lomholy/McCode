@@ -39,7 +39,8 @@ extern "C" {
 #define TE_MAX_OPS 128
 #endif
 
-/* One operation: op code, child node indices and a constant or bound variable. */
+/* One operation: op code, child node indices and a constant or bound variable.
+ * args[0] of a variable is its index in the variables of te_compile. */
 typedef struct te_node {
     int op;
     int nargs;
@@ -80,6 +81,10 @@ te_expr *te_compile(const char *expression, const te_variable *variables, int va
 /* Evaluates the expression. */
 double te_eval(const te_expr *n);
 
+/* Evaluates the expression with values[i] for variable i of te_compile, in place of the
+ * bound addresses. Only reads n, so particles on a GPU can share one expression. */
+double te_eval_values(const te_expr *n, const double *values);
+
 /* Prints debugging information on the syntax tree. */
 void te_print(const te_expr *n);
 
@@ -88,7 +93,7 @@ void te_print(const te_expr *n);
 void te_free(te_expr *n);
 
 /* Parses the input expression with the var_count variables names[i] bound to addresses[i],
- * leaving out variable skip (-1 for none). */
+ * leaving out variable skip (-1 for none). addresses may be NULL for use with te_eval_values. */
 /* Returns NULL on error, with the position of the error in *error. */
 te_expr *te_compile_vars(const char *expression, const char *const *names, double *const *addresses, int var_count, int skip, int *error);
 
